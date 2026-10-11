@@ -100,12 +100,15 @@
   // Lightweight YouTube-style HTML5 player. It keeps the actual video URL
   // protected by the existing stream endpoint while providing familiar
   // controls without loading a third-party player library.
-  function initVideoPlayers() {
-    document.querySelectorAll('.vc-player').forEach((player) => {
+  //
+  // Since 1.2.0 this wires the controls of ONE player. It runs either for a
+  // legacy server-rendered player or right after a facade is activated.
+  function setupPlayerControls(player) {
       if (player.dataset.initialized === '1') return;
+      const video = player.querySelector('.vc-video-element');
+      if (!video) return;
       player.dataset.initialized = '1';
 
-      const video = player.querySelector('.vc-video-element');
       const adContainer = player.querySelector('.vc-ad-container');
       const adVideo = player.querySelector('.vc-ad-element');
       const adCountdown = player.querySelector('.vc-ad-countdown');
@@ -199,7 +202,7 @@
         // A buffering event can occur while the movie is still playing. Do
         // not bring the large Play button back; only show the spinner.
         if (isPlaying && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !video.seeking) {
-          loading.hidden = true;
+          if (loading) loading.hidden = true;
           player.classList.remove('vc-buffering');
         }
       };
@@ -498,18 +501,41 @@
       // Start with controls visible so the player is understandable before
       // the first interaction, then let them fade while playing.
       showControls();
+  }
+
+  // Legacy markup (e.g. a Pro add-on or cached page that still prints the
+  // <video> server-side) keeps working exactly as before.
+  function initVideoPlayers() {
+    document.querySelectorAll('.vc-player').forEach((player) => {
+      if (player.classList.contains('vcp') || player.hasAttribute('data-vc-facade')) return; // 2.0 player
+      if (player.querySelector('.vc-video-element') && player.querySelector('.vc-play')) setupPlayerControls(player);
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      initVideoRatings();
-      initVideoPlayers();
-    });
-  } else {
+  // Since 2.0.0 the facade / adaptive-streaming player lives in
+  // assets/js/vidcellar-player.js (window.VidCellarPlayer). This file keeps
+  // ratings and the 1.x controls for server-rendered <video> markup.
+
+  function boot() {
     initVideoRatings();
     initVideoPlayers();
   }
 
+  // For page builders / AJAX-loaded content.
+  const previousInit = window.vidCellarInit;
+  window.vidCellarInit = (root) => {
+    initVideoRatings();
+    initVideoPlayers();
+    if (window.VidCellarPlayer && typeof window.VidCellarPlayer.init === 'function') {
+      window.VidCellarPlayer.init(root);
+    } else if (typeof previousInit === 'function') {
+      previousInit(root);
+    }
+  };
 
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
 })();

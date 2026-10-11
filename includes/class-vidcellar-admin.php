@@ -22,9 +22,13 @@ class VidCellar_Admin {
         add_action( 'admin_menu', [ __CLASS__, 'register_menu' ] );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_scripts' ] );
         add_action( 'admin_post_vidcellar_export_videos_csv', [ __CLASS__, 'export_videos_csv' ] );
+        add_action( 'wp_ajax_vidcellar_progress', [ __CLASS__, 'ajax_progress' ] );
         add_filter( 'plugin_action_links_' . plugin_basename( VIDCELLAR_PLUGIN_FILE ), [ __CLASS__, 'plugin_action_links' ] );
     }
     public static function enqueue_scripts( string $hook ): void {
+        if ( false !== strpos( $hook, 'vidcellar' ) ) {
+            wp_enqueue_style( 'vidcellar-admin', VIDCELLAR_PLUGIN_URL . 'assets/css/admin.css', [], VIDCELLAR_VERSION );
+        }
         if ( 'toplevel_page_vidcellar' === $hook ) {
             wp_enqueue_style(
                 'vidcellar-admin-pricing',
@@ -62,6 +66,16 @@ class VidCellar_Admin {
             [ 'jquery' ],
             VIDCELLAR_VERSION,
             true
+        );
+        wp_enqueue_script( 'vidcellar-admin-progress', VIDCELLAR_PLUGIN_URL . 'assets/js/admin-progress.js', [], VIDCELLAR_VERSION, true );
+        wp_localize_script(
+            'vidcellar-admin-progress',
+            'vidcellarProgress',
+            [
+                'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
+                'nonce'    => wp_create_nonce( 'vidcellar_progress' ),
+                'interval' => 4000,
+            ]
         );
     }
     public static function register_menu(): void {
@@ -224,6 +238,32 @@ class VidCellar_Admin {
             update_option( 'vidcellar_delete_data_on_uninstall', $delete_data );
             $settings_notice = 'Settings saved.';
         }
+        if ( isset( $_POST['vidcellar_save_abr'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified immediately below.
+            check_admin_referer( 'vidcellar_save_abr' );
+            update_option( 'vidcellar_abr_enabled', isset( $_POST['vidcellar_abr_enabled'] ) ? '1' : '0', false );
+            $ladder = isset( $_POST['vidcellar_abr_ladder'] ) ? array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['vidcellar_abr_ladder'] ) ) : [];
+            $ladder = array_values( array_intersect( array_keys( VidCellar_ABR::ladder() ), $ladder ) );
+            update_option( 'vidcellar_abr_ladder', $ladder ?: [ '720p', '360p' ], false );
+            $vidcellar_enc_input = [
+                'preset'   => isset( $_POST['vidcellar_enc_preset'] ) ? sanitize_key( wp_unslash( $_POST['vidcellar_enc_preset'] ) ) : '',
+                'crf'      => isset( $_POST['vidcellar_enc_crf'] ) ? absint( wp_unslash( $_POST['vidcellar_enc_crf'] ) ) : 23,
+                'hwaccel'  => isset( $_POST['vidcellar_enc_hwaccel'] ) ? sanitize_key( wp_unslash( $_POST['vidcellar_enc_hwaccel'] ) ) : 'auto',
+                'abr_mode' => isset( $_POST['vidcellar_enc_abr_mode'] ) ? sanitize_key( wp_unslash( $_POST['vidcellar_enc_abr_mode'] ) ) : 'single',
+                'vaapi_device' => isset( $_POST['vidcellar_enc_vaapi_device'] ) ? sanitize_text_field( wp_unslash( $_POST['vidcellar_enc_vaapi_device'] ) ) : '',
+            ];
+            update_option( VidCellar_FFmpeg::OPTION, VidCellar_FFmpeg::sanitize_settings( $vidcellar_enc_input ), false );
+            if ( isset( $_POST['vidcellar_enc_redetect'] ) ) {
+                VidCellar_FFmpeg::working_hw_encoders( true );
+            }
+            if ( isset( $_POST['vidcellar_abr_regenerate_secret'] ) ) {
+                update_option( 'vidcellar_abr_webhook_secret', wp_generate_password( 48, false, false ), false );
+            }
+            $settings_notice = 'Adaptive streaming settings saved. They apply to videos encoded from now on; use "Rebuild HLS" for existing videos.';
+        }
+        $abr_requirements = VidCellar_ABR::local_requirements();
+        $abr_ladder = VidCellar_ABR::selected_labels();
+        $enc_settings = VidCellar_FFmpeg::settings();
+        $enc_working = VidCellar_ABR::local_available() ? VidCellar_FFmpeg::working_hw_encoders() : [];
         ?>
         <div class="wrap">
             <h1>VidCellar Lite Settings</h1>
@@ -236,6 +276,62 @@ class VidCellar_Admin {
                 <p>Manage videos and upload new content from <strong>VidCellar → Videos</strong>. Manage your public video categories from <strong>VidCellar → Categories</strong>.</p>
                 <p><a class="button button-primary" href="<?php echo esc_url( admin_url( 'admin.php?page=vidcellar-videos' ) ); ?>">Manage Videos</a>
                 <a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=vidcellar-categories' ) ); ?>">Manage Categories</a></p>
+            </div>
+            <div class="card" style="max-width:900px;background:#fff;border:1px solid #dcdcde;padding:20px;margin-top:20px;">
+                <h2>Adaptive streaming (HLS)</h2>
+                <p>Encodes each upload into several qualities so viewers on slow connections get a smaller stream automatically, and fast connections get full HD. The MP4 copy is always kept as a fallback.</p>
+                <p>
+                    <?php foreach ( [ 'ffmpeg' => 'FFmpeg', 'ffprobe' => 'ffprobe', 'proc_open' => 'PHP proc_open()', 'posix_sh' => 'POSIX shell (Linux/macOS)' ] as $abr_key => $abr_label ) : ?>
+                        <span style="display:inline-block;margin-right:14px;"><?php echo wp_kses_post( $abr_requirements[ $abr_key ] ? '<span style="color:#157347;">✓</span>' : '<span style="color:#b32d2e;">✗</span>' ); ?> <?php echo esc_html( $abr_label ); ?></span>
+                    <?php endforeach; ?>
+                </p>
+                <?php if ( ! VidCellar_ABR::local_available() ) : ?>
+                    <p class="description" style="color:#b32d2e;">Local HLS encoding is unavailable on this server. Videos still play as MP4. A cloud transcoding integration can deliver HLS through the webhook below.</p>
+                <?php endif; ?>
+                <form method="post">
+                    <?php wp_nonce_field( 'vidcellar_save_abr' ); ?>
+                    <p><label><input type="checkbox" name="vidcellar_abr_enabled" value="1" <?php checked( VidCellar_ABR::enabled() ); ?>> Automatically build HLS after each upload</label></p>
+                    <p><strong>Renditions</strong><br>
+                        <?php foreach ( VidCellar_ABR::ladder() as $abr_rung_label => $abr_def ) : ?>
+                            <label style="display:inline-block;margin-right:14px;"><input type="checkbox" name="vidcellar_abr_ladder[]" value="<?php echo esc_attr( $abr_rung_label ); ?>" <?php checked( in_array( $abr_rung_label, $abr_ladder, true ) ); ?>> <?php echo esc_html( ( $abr_def['name'] ?? $abr_rung_label ) . ' (up to ' . number_format_i18n( $abr_def['kbps'] ) . ' kbps)' ); ?></label>
+                        <?php endforeach; ?>
+                    </p>
+                    <p class="description">Only renditions equal to or smaller than the source are encoded (no upscaling): a 1080p upload never produces a 4K rendition. Fewer renditions = faster encoding. One video is encoded at a time.</p>
+                    <h3 style="margin-top:20px;">Encoding speed</h3>
+                    <table class="form-table" role="presentation">
+                        <tr><th scope="row"><label for="vidcellar_enc_abr_mode">Rendition encoding</label></th>
+                            <td><select name="vidcellar_enc_abr_mode" id="vidcellar_enc_abr_mode">
+                                <option value="single" <?php selected( $enc_settings['abr_mode'], 'single' ); ?>>All renditions in one FFmpeg pass (fastest)</option>
+                                <option value="sequential" <?php selected( $enc_settings['abr_mode'], 'sequential' ); ?>>One rendition at a time (lowest memory)</option>
+                            </select>
+                            <p class="description">One pass decodes the upload once and encodes every rendition in parallel on all CPU cores. Pick "one at a time" on servers with under ~2&nbsp;GB of RAM.</p></td></tr>
+                        <tr><th scope="row"><label for="vidcellar_enc_preset">x264 speed preset</label></th>
+                            <td><select name="vidcellar_enc_preset" id="vidcellar_enc_preset">
+                                <option value="veryfast" <?php selected( $enc_settings['preset'], 'veryfast' ); ?>>veryfast (recommended)</option>
+                                <option value="superfast" <?php selected( $enc_settings['preset'], 'superfast' ); ?>>superfast (quicker, slightly larger files)</option>
+                            </select></td></tr>
+                        <tr><th scope="row"><label for="vidcellar_enc_crf">Quality (CRF)</label></th>
+                            <td><input type="number" min="18" max="28" step="1" name="vidcellar_enc_crf" id="vidcellar_enc_crf" value="<?php echo esc_attr( (string) $enc_settings['crf'] ); ?>" class="small-text">
+                            <p class="description">Single-pass constant quality, capped at each rendition's bitrate. 22–23 is a good balance; lower = better quality and bigger files.</p></td></tr>
+                        <tr><th scope="row"><label for="vidcellar_enc_hwaccel">Hardware acceleration</label></th>
+                            <td><select name="vidcellar_enc_hwaccel" id="vidcellar_enc_hwaccel">
+                                <option value="auto" <?php selected( $enc_settings['hwaccel'], 'auto' ); ?>>Auto (use a GPU encoder if one works)</option>
+                                <option value="off" <?php selected( $enc_settings['hwaccel'], 'off' ); ?>>Off (CPU / libx264 only)</option>
+                                <?php foreach ( VidCellar_FFmpeg::HW_ENCODERS as $enc_key => $enc_def ) : ?>
+                                    <option value="<?php echo esc_attr( $enc_key ); ?>" <?php selected( $enc_settings['hwaccel'], $enc_key ); ?>><?php echo esc_html( $enc_def['name'] . ' (' . $enc_def['codec'] . ')' . ( in_array( $enc_key, $enc_working, true ) ? ' ✓' : '' ) ); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <label style="margin-left:10px;"><input type="checkbox" name="vidcellar_enc_redetect" value="1"> Re-detect on save</label>
+                            <p class="description">Detected on this server: <strong><?php echo esc_html( $enc_working ? implode( ', ', array_map( [ 'VidCellar_FFmpeg', 'encoder_name' ], $enc_working ) ) : 'none — libx264 (CPU) will be used' ); ?></strong>. If a GPU encode fails, the job is retried automatically on the CPU.</p>
+                            <p><label for="vidcellar_enc_vaapi_device">VAAPI device</label> <input type="text" name="vidcellar_enc_vaapi_device" id="vidcellar_enc_vaapi_device" value="<?php echo esc_attr( $enc_settings['vaapi_device'] ); ?>" class="regular-text code" style="max-width:220px;"></p></td></tr>
+                    </table>
+                    <p><strong>Cloud webhook</strong><br>
+                        URL: <code><?php echo esc_html( VidCellar_ABR::webhook_url() ); ?></code><br>
+                        Signing secret: <code><?php echo esc_html( (string) get_option( 'vidcellar_abr_webhook_secret', '' ) ); ?></code>
+                        <label style="margin-left:10px;"><input type="checkbox" name="vidcellar_abr_regenerate_secret" value="1"> Regenerate</label>
+                    </p>
+                    <?php submit_button( 'Save Adaptive Streaming Settings', 'secondary', 'vidcellar_save_abr' ); ?>
+                </form>
             </div>
             <div class="card" style="max-width:900px;background:#fff;border:1px solid #dcdcde;padding:20px;margin-top:20px;">
                 <h2>Data on uninstall</h2>
@@ -296,6 +392,10 @@ class VidCellar_Admin {
             if (!current_user_can('manage_options')) wp_die('Forbidden');
     
             $notice = self::handle_video_form();
+
+            // Advance any adaptive-streaming jobs now, so progress is visible on
+            // refresh even where WP-Cron only runs on front-end traffic.
+            VidCellar_ABR::nudge_active();
     
             $videos = vidcellar_list_videos('', '', 1, 200)['videos'];
             ?>
@@ -329,9 +429,6 @@ class VidCellar_Admin {
                                     <option value="<?php echo  esc_attr($videoCategory) ?>"><?php echo  esc_html($videoCategory) ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <?php if (empty(vidcellar_video_categories())): ?>
-                                <p class="description"><strong>There are no categories yet.</strong> <a href="<?php echo  esc_url(admin_url('admin.php?page=vidcellar-categories')) ?>">Add a category</a> before adding a video.</p>
-                            <?php endif; ?>
                             <p class="description">Categories are managed under <a href="<?php echo  esc_url(admin_url('admin.php?page=vidcellar-categories')) ?>">VidCellar → Categories</a>.</p>
                         </td></tr>
                         <tr><th><label for="vc_trailer_attachment_id">Trailer</label></th><td>
@@ -358,6 +455,14 @@ class VidCellar_Admin {
                                 </div>
                             </td></tr>
                         <tr><th><label for="vc_thumbnail_file">Thumbnail</label></th><td><input type="file" id="vc_thumbnail_file" name="thumbnail_file" accept="image/*"></td></tr>
+                        <?php
+                        /**
+                         * Extra rows for the Add Video form (add-ons such as VidCellar Pro).
+                         *
+                         * @param array|null $video Null on the Add form.
+                         */
+                        do_action( 'vidcellar_video_form_rows', null );
+                        ?>
                     </table>
                     <?php submit_button('Add Video', 'primary', 'vidcellar_add_video'); ?>
                 </form>
@@ -386,7 +491,6 @@ class VidCellar_Admin {
                                         <table class="form-table" style="margin:0;">
                                             <tr><th style="padding-left:0;"><label>Title</label></th><td><input type="text" name="title" class="regular-text" maxlength="200" value="<?php echo  esc_attr($v['title']) ?>" required></td></tr>
                                             <tr><th style="padding-left:0;"><label>Description</label></th><td><textarea name="description" rows="5" class="large-text"><?php echo  esc_textarea($v['description']) ?></textarea></td></tr>
-                                            <tr><th style="padding-left:0;">Access</th><td><strong>Free</strong></td></tr>
                                             <tr><th style="padding-left:0;"><label>Category</label></th><td><select name="category" required>
                                                 <?php foreach (vidcellar_video_categories() as $videoCategory): ?>
                                                     <option value="<?php echo  esc_attr($videoCategory) ?>" <?php echo  vidcellar_normalize_video_category((string) $v['category']) === vidcellar_normalize_video_category($videoCategory) ? 'selected' : '' ?>><?php echo  esc_html($videoCategory) ?></option>
@@ -404,10 +508,15 @@ class VidCellar_Admin {
                                                 <input type="file" name="thumbnail_file" accept="image/*">
                                                 <p class="description">Leave empty to keep the current thumbnail.</p>
                                             </td></tr>
+                                            <?php do_action( 'vidcellar_video_form_rows', $v ); ?>
                                         </table>
                                         <p style="margin:12px 0 0;"><button type="submit" name="vidcellar_edit_video" value="1" class="button button-primary">Save Changes</button> <button type="button" class="button vc-cancel-edit">Cancel</button></p>
                                     </form>
                                 </div>
+                                <?php
+                                /** Badges under a video's title in the list (add-ons). */
+                                do_action( 'vidcellar_video_row_badges', $v );
+                                ?>
                                 <?php if (empty($v['video_filename'])): ?>
                                     <br><small style="color:#b32d2e;">No video file attached</small>
                                 <?php endif; ?>
@@ -441,19 +550,7 @@ class VidCellar_Admin {
                             <td><?php echo  (int) $v['views'] ?></td>
                             <td><?php echo  esc_html($v['rating']) ?> (<?php echo  (int) $v['num_reviews'] ?>)</td>
                             <td>
-                                <?php if (!empty($v['streaming_filename']) && ($v['streaming_status'] ?? '') === 'optimized'): ?>
-                                    <span style="color:#157347;font-weight:600;">✓ Optimized</span>
-                                <?php elseif (($v['streaming_status'] ?? '') === 'processing'): ?>
-                                    <span style="color:#996800;">Processing…</span>
-                                <?php elseif (($v['streaming_status'] ?? '') === 'queued'): ?>
-                                    <span style="color:#996800;">Queued</span>
-                                <?php elseif (($v['streaming_status'] ?? '') === 'unavailable'): ?>
-                                    <span style="color:#b32d2e;">FFmpeg unavailable</span>
-                                <?php elseif (($v['streaming_status'] ?? '') === 'error'): ?>
-                                    <span style="color:#b32d2e;">Error</span>
-                                <?php else: ?>
-                                    <span style="color:#666;">Not optimized</span>
-                                <?php endif; ?>
+                                <?php echo wp_kses_post( self::status_cell_html( $v, true ) ); ?>
                             </td>
                             <td>
                                 <?php if (!empty($v['streaming_filename']) && ($v['streaming_status'] ?? '') === 'optimized'): ?>
@@ -462,6 +559,21 @@ class VidCellar_Admin {
                                         <?php wp_nonce_field('vidcellar_optimize_video_' . $v['id']); ?>
                                         <input type="hidden" name="video_id" value="<?php echo  (int) $v['id'] ?>">
                                         <?php submit_button(($v['streaming_status'] ?? '') === 'processing' ? 'Processing…' : 'Optimize for streaming', 'secondary small', 'vidcellar_optimize_video', false); ?>
+                                    </form>
+                                <?php endif; ?>
+                                <?php $abrStatus = (string) ($v['abr_status'] ?? 'not_started'); ?>
+                                <?php if (!in_array($abrStatus, ['queued', 'processing', 'remote_processing'], true) && !empty($v['video_filename'])): ?>
+                                    <form method="post" style="display:inline;margin-right:6px;">
+                                        <?php wp_nonce_field('vidcellar_build_hls_' . $v['id']); ?>
+                                        <input type="hidden" name="video_id" value="<?php echo  (int) $v['id'] ?>">
+                                        <?php submit_button('ready' === $abrStatus ? 'Rebuild HLS' : 'Build adaptive (HLS)', 'secondary small', 'vidcellar_build_hls', false); ?>
+                                    </form>
+                                <?php endif; ?>
+                                <?php if ('ready' === $abrStatus && 'local' === ($v['abr_provider'] ?? 'local') && ! VidCellar_HLS_Crypto::is_encrypted($v) && ! VidCellar_HLS_Crypto::in_progress((int) $v['id'])): ?>
+                                    <form method="post" style="display:inline;margin-right:6px;">
+                                        <?php wp_nonce_field('vidcellar_encrypt_hls_' . $v['id']); ?>
+                                        <input type="hidden" name="video_id" value="<?php echo  (int) $v['id'] ?>">
+                                        <?php submit_button('🔒 Encrypt HLS (AES-128)', 'secondary small', 'vidcellar_encrypt_hls', false); ?>
                                     </form>
                                 <?php endif; ?>
                                 <form method="post" class="vc-delete-video-form" style="display:inline;">
@@ -479,147 +591,194 @@ class VidCellar_Admin {
         }
 
     public static function render_categories(): void
-        {
-            if (!current_user_can('manage_options')) wp_die('Forbidden');
-    
-            $notice = null;
-    
-            if (self::has_post_flag('vidcellar_add_category')) {
-                check_admin_referer('vidcellar_add_category');
-    
-                $result = vidcellar_add_video_category((string) (self::post_value('category_name')));
-                $notice = [
-                    'type' => $result['success'] ? 'success' : 'error',
-                    'message' => $result['success']
-                        ? 'Category added successfully. It is now available on the Watch page and in the video category selector.'
-                        : (string) ($result['error'] ?? 'Could not add the category.'),
-                ];
-            }
-    
-            if (self::has_post_flag('vidcellar_rename_category')) {
-                check_admin_referer('vidcellar_rename_category');
-
-                $result = vidcellar_rename_video_category((string) self::post_value('category_slug'), (string) self::post_value('category_name'));
-                $notice = [
-                    'type' => $result['success'] ? 'success' : 'error',
-                    'message' => $result['success']
-                        ? ($result['old'] === $result['category']
-                            ? 'No changes to save.'
-                            : sprintf('Category "%s" renamed to "%s".', $result['old'], $result['category']))
-                        : (string) ($result['error'] ?? 'Could not rename the category.'),
-                ];
-            }
-
-            if (self::has_post_flag('vidcellar_delete_category')) {
-                check_admin_referer('vidcellar_delete_category');
-
-                $result = vidcellar_delete_video_category((string) (self::post_value('category_slug')));
-                if ($result['success']) {
-                    $message = sprintf('Category "%s" deleted.', $result['category']);
-                    if ($result['moved'] > 0) {
-                        $message .= '' === $result['target']
-                            ? sprintf(' %d %s now uncategorized. Add a category to assign %s again.', $result['moved'], 1 === $result['moved'] ? 'video is' : 'videos are', 1 === $result['moved'] ? 'it' : 'them')
-                            : sprintf(' %d %s moved to "%s".', $result['moved'], 1 === $result['moved'] ? 'video was' : 'videos were', $result['target']);
-                    }
-                }
-                $notice = [
-                    'type' => $result['success'] ? 'success' : 'error',
-                    'message' => $result['success'] ? $message : (string) ($result['error'] ?? 'Could not delete the category.'),
-                ];
-            }
-
-            $categories = vidcellar_video_categories();
-            $counts = vidcellar_video_category_counts();
-            ?>
-            <div class="wrap">
-                <h1>Video Categories</h1>
-    
-                <?php if ($notice): ?>
-                    <div class="notice notice-<?php echo  esc_attr($notice['type']) ?> is-dismissible">
-                        <p><?php echo  esc_html($notice['message']) ?></p>
-                    </div>
-                <?php endif; ?>
-    
-                <p>Add categories for your video library. Every category you add here is automatically added as a button to the <strong>Watch</strong> page and becomes available when adding or changing a video's category.</p>
-                <p>Deleting a category moves its videos to <strong>General</strong>, or to the first remaining category if General is gone. Deleting the last category leaves its videos uncategorized. Renaming a category keeps its videos in it.</p>
-    
-                <h2>Add a category</h2>
-                <form method="post">
-                    <?php wp_nonce_field('vidcellar_add_category'); ?>
-                    <table class="form-table">
-                        <tr>
-                            <th scope="row"><label for="vidcellar-category-name">Category name</label></th>
-                            <td>
-                                <input
-                                    type="text"
-                                    id="vidcellar-category-name"
-                                    name="category_name"
-                                    class="regular-text"
-                                    maxlength="50"
-                                    required
-                                    placeholder="e.g. Action, Comedy, Interviews"
-                                >
-                                <p class="description">Maximum 50 characters. Category names are shown exactly as entered on the Watch page.</p>
-                            </td>
-                        </tr>
-                    </table>
-                    <?php submit_button('Add Category', 'primary', 'vidcellar_add_category'); ?>
-                </form>
-    
-                <h2>Current categories</h2>
-                <table class="widefat striped" style="max-width:760px;">
-                    <thead>
-                        <tr>
-                            <th style="width:80px;">#</th>
-                            <th>Category</th>
-                            <th style="width:100px;">Videos</th>
-                            <th style="width:160px;"><span class="screen-reader-text">Actions</span></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (empty($categories)): ?>
-                            <tr><td colspan="4">No categories yet. Add one above before adding videos.</td></tr>
-                        <?php endif; ?>
-                        <?php foreach ($categories as $index => $category): ?>
-                            <?php
-                            $slug = sanitize_title($category);
-                            $count = (int) ($counts[$slug] ?? 0);
-                            if ($count === 0) {
-                                $confirm = sprintf('Delete the "%s" category?', $category);
-                            } elseif (count($categories) > 1) {
-                                $confirm = sprintf('Delete the "%s" category? Its %d %s will move to another category.', $category, $count, 1 === $count ? 'video' : 'videos');
-                            } else {
-                                $confirm = sprintf('Delete the "%s" category? It is the last category, so its %d %s will be uncategorized.', $category, $count, 1 === $count ? 'video' : 'videos');
-                            }
-                            ?>
-                            <tr>
-                                <td><?php echo  (int) ($index + 1) ?></td>
-                                <td>
-                                    <span class="vc-category-name"><?php echo  esc_html($category) ?></span>
-                                    <form method="post" class="vc-category-edit" style="margin:0;" hidden>
-                                        <?php wp_nonce_field('vidcellar_rename_category'); ?>
-                                        <input type="hidden" name="category_slug" value="<?php echo  esc_attr($slug) ?>">
-                                        <input type="text" name="category_name" value="<?php echo  esc_attr($category) ?>" maxlength="50" required aria-label="<?php echo  esc_attr(sprintf('New name for category %s', $category)) ?>">
-                                        <button type="submit" name="vidcellar_rename_category" value="1" class="button button-primary button-small">Save</button>
-                                        <button type="button" class="button button-small" onclick="var r=this.closest('tr');r.querySelector('.vc-category-edit').hidden=true;r.querySelector('.vc-category-name').hidden=false;r.querySelector('.vc-category-edit-toggle').style.display='';">Cancel</button>
-                                    </form>
-                                </td>
-                                <td><?php echo  (int) $count ?></td>
-                                <td style="white-space:nowrap;">
-                                        <button type="button" class="button vc-category-edit-toggle" aria-label="<?php echo  esc_attr(sprintf('Edit category %s', $category)) ?>" onclick="var r=this.closest('tr');r.querySelector('.vc-category-edit').hidden=false;r.querySelector('.vc-category-name').hidden=true;this.style.display='none';r.querySelector('.vc-category-edit input[type=text]').focus();">Edit</button>
-                                        <form method="post" style="margin:0;display:inline;" onsubmit="return window.confirm(this.dataset.confirm);" data-confirm="<?php echo  esc_attr($confirm) ?>">
-                                            <?php wp_nonce_field('vidcellar_delete_category'); ?>
-                                            <input type="hidden" name="category_slug" value="<?php echo  esc_attr($slug) ?>">
-                                            <button type="submit" name="vidcellar_delete_category" value="1" class="button button-link-delete" aria-label="<?php echo  esc_attr(sprintf('Delete category %s', $category)) ?>">Delete</button>
-                                        </form>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-            <?php
+    {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            wp_die( 'Forbidden' );
         }
+
+        $notice = null;
+        if ( self::has_post_flag( 'vidcellar_add_category' ) ) {
+            check_admin_referer( 'vidcellar_add_category' );
+            $result = vidcellar_add_video_category( (string) self::post_value( 'category_name' ) );
+            if ( $result['success'] ) {
+                /**
+                 * A category was added or edited (nonce already verified).
+                 *
+                 * @param string $category Category name.
+                 * @param string $context  'create' | 'edit'
+                 */
+                do_action( 'vidcellar_category_saved', (string) $result['category'], 'create' );
+            }
+            $notice = [
+                'type'    => $result['success'] ? 'success' : 'error',
+                'message' => $result['success']
+                    ? 'Category added. It is now available on the Watch page and in the video category selector.'
+                    : (string) ( $result['error'] ?? 'Could not add the category.' ),
+            ];
+        } elseif ( self::has_post_flag( 'vidcellar_edit_category' ) ) {
+            $slug = sanitize_title( (string) self::post_value( 'category_slug' ) );
+            check_admin_referer( 'vidcellar_edit_category_' . $slug );
+            $newName = (string) self::post_value( 'category_name' );
+            $result = vidcellar_rename_video_category( $slug, $newName );
+            if ( $result['success'] ) {
+                do_action( 'vidcellar_category_saved', (string) $result['category'], 'edit' );
+                $message = 'Category saved.';
+                if ( ! empty( $result['moved'] ) ) {
+                    $message .= sprintf( ' %d video(s) moved to “%s”.', (int) $result['moved'], (string) $result['category'] );
+                }
+                $notice = [ 'type' => 'success', 'message' => $message ];
+            } else {
+                $notice = [ 'type' => 'error', 'message' => (string) $result['error'] ];
+            }
+        } elseif ( self::has_post_flag( 'vidcellar_delete_category' ) ) {
+            $slug = sanitize_title( (string) self::post_value( 'category_slug' ) );
+            check_admin_referer( 'vidcellar_delete_category_' . $slug );
+            $result = vidcellar_delete_video_category( $slug, (string) self::post_value( 'reassign_to' ) );
+            $notice = $result['success']
+                ? [ 'type' => 'success', 'message' => sprintf( 'Category deleted. %d video(s) were moved; no videos were deleted.', (int) $result['moved'] ) ]
+                : [ 'type' => 'error', 'message' => (string) $result['error'] ];
+        }
+
+        $categories = vidcellar_video_categories();
+        $counts = vidcellar_category_video_counts();
+        /**
+         * Extra columns for the categories table: [key => label]. Cells are
+         * printed by the `vidcellar_category_column` action.
+         */
+        $extraColumns = (array) apply_filters( 'vidcellar_category_columns', [] );
+        ?>
+        <div class="wrap">
+            <h1>Video Categories</h1>
+            <?php if ( $notice ) : ?>
+                <div class="notice notice-<?php echo esc_attr( $notice['type'] ); ?> is-dismissible"><p><?php echo esc_html( $notice['message'] ); ?></p></div>
+            <?php endif; ?>
+            <p>Categories group your library on the Watch page (each one is a tab).</p>
+
+            <h2>Current categories</h2>
+            <table class="widefat striped vc-cat-table">
+                <thead>
+                    <tr>
+                        <th style="width:40px;">#</th>
+                        <th>Category</th>
+                        <th>Slug</th>
+                        <th style="width:80px;">Videos</th>
+                        <?php foreach ( $extraColumns as $colLabel ) : ?><th><?php echo esc_html( (string) $colLabel ); ?></th><?php endforeach; ?>
+                        <th style="width:150px;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php foreach ( $categories as $index => $category ) :
+                    $slug = sanitize_title( $category );
+                    $count = (int) ( $counts[ $slug ] ?? 0 );
+                    $others = array_values( array_filter( $categories, static function ( $c ) use ( $slug ) { return sanitize_title( $c ) !== $slug; } ) );
+                    ?>
+                    <tr>
+                        <td><?php echo (int) ( $index + 1 ); ?></td>
+                        <td><strong><?php echo esc_html( $category ); ?></strong></td>
+                        <td><code><?php echo esc_html( $slug ); ?></code></td>
+                        <td><?php echo (int) $count; ?></td>
+                        <?php foreach ( array_keys( $extraColumns ) as $colKey ) : ?>
+                            <td><?php do_action( 'vidcellar_category_column', (string) $colKey, $category ); ?></td>
+                        <?php endforeach; ?>
+                        <td class="vc-cat-actions">
+                            <button type="button" class="button button-small" data-vc-cat-toggle="edit" aria-expanded="false">Edit</button>
+                            <button type="button" class="button button-small button-link-delete" data-vc-cat-toggle="delete" aria-expanded="false">Delete</button>
+                        </td>
+                    </tr>
+                    <tr class="vc-cat-edit-row" hidden data-vc-cat-edit="<?php echo esc_attr( $slug ); ?>">
+                        <td></td>
+                        <td colspan="<?php echo (int) ( 4 + count( $extraColumns ) ); ?>">
+                            <form method="post">
+                                <?php wp_nonce_field( 'vidcellar_edit_category_' . $slug ); ?>
+                                <input type="hidden" name="category_slug" value="<?php echo esc_attr( $slug ); ?>">
+                                <label>Name
+                                    <input type="text" name="category_name" value="<?php echo esc_attr( $category ); ?>" maxlength="50" required class="regular-text">
+                                </label>
+                                <?php
+                                /**
+                                 * Extra fields in a category's edit form / Add Category table.
+                                 *
+                                 * @param string $category Category name ('' on the Add form).
+                                 * @param string $context  'edit' (block markup) | 'add' (<tr> rows)
+                                 */
+                                do_action( 'vidcellar_category_form_fields', $category, 'edit' );
+                                ?>
+                                <p style="flex-basis:100%;margin:0;">
+                                    <button type="submit" name="vidcellar_edit_category" value="1" class="button button-primary">Save category</button>
+                                    <button type="button" class="button" data-vc-cat-cancel>Cancel</button>
+                                </p>
+                            </form>
+                        </td>
+                    </tr>
+                    <tr class="vc-cat-edit-row" hidden data-vc-cat-delete="<?php echo esc_attr( $slug ); ?>">
+                        <td></td>
+                        <td colspan="<?php echo (int) ( 4 + count( $extraColumns ) ); ?>">
+                            <form method="post" data-vc-confirm="<?php echo esc_attr( sprintf( 'Delete the category “%s”? Its %d video(s) will be moved, not deleted.', $category, $count ) ); ?>">
+                                <?php wp_nonce_field( 'vidcellar_delete_category_' . $slug ); ?>
+                                <input type="hidden" name="category_slug" value="<?php echo esc_attr( $slug ); ?>">
+                                <?php if ( ! $others ) : ?>
+                                    <p>This is the only category. Add another category before deleting it.</p>
+                                <?php else : ?>
+                                    <label>Move its <?php echo (int) $count; ?> video(s) to
+                                        <select name="reassign_to">
+                                            <?php foreach ( $others as $other ) : ?>
+                                                <option value="<?php echo esc_attr( sanitize_title( $other ) ); ?>"><?php echo esc_html( $other ); ?></option>
+                                            <?php endforeach; ?>
+                                            <option value="">— No category —</option>
+                                        </select>
+                                    </label>
+                                    <button type="submit" name="vidcellar_delete_category" value="1" class="button button-link-delete" style="border:1px solid #b32d2e;padding:0 10px;">Delete category</button>
+                                <?php endif; ?>
+                                <button type="button" class="button" data-vc-cat-cancel>Cancel</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+
+            <h2 style="margin-top:28px;">Add a category</h2>
+            <form method="post">
+                <?php wp_nonce_field( 'vidcellar_add_category' ); ?>
+                <table class="form-table">
+                    <tr>
+                        <th scope="row"><label for="vidcellar-category-name">Category name</label></th>
+                        <td>
+                            <input type="text" id="vidcellar-category-name" name="category_name" class="regular-text" maxlength="50" required placeholder="e.g. Action, Comedy, Interviews">
+                            <p class="description">Maximum 50 characters. Shown exactly as entered on the Watch page.</p>
+                        </td>
+                    </tr>
+                    <?php do_action( 'vidcellar_category_form_fields', '', 'add' ); ?>
+                </table>
+                <?php submit_button( 'Add Category', 'primary', 'vidcellar_add_category' ); ?>
+            </form>
+        </div>
+        <script>
+        (function () {
+            document.querySelectorAll('[data-vc-cat-toggle]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var row = btn.closest('tr');
+                    var editRow = row.nextElementSibling;
+                    var delRow = editRow.nextElementSibling;
+                    var isDelete = btn.getAttribute('data-vc-cat-toggle') === 'delete';
+                    var target = isDelete ? delRow : editRow;
+                    (isDelete ? editRow : delRow).hidden = true;
+                    target.hidden = !target.hidden;
+                    row.querySelectorAll('[data-vc-cat-toggle]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+                    btn.setAttribute('aria-expanded', target.hidden ? 'false' : 'true');
+                    if (!target.hidden) { var f = target.querySelector('input[type=text],select'); if (f) f.focus(); }
+                });
+            });
+            document.querySelectorAll('[data-vc-cat-cancel]').forEach(function (b) {
+                b.addEventListener('click', function () { b.closest('tr').hidden = true; });
+            });
+            document.querySelectorAll('form[data-vc-confirm]').forEach(function (f) {
+                f.addEventListener('submit', function (e) { if (!window.confirm(f.getAttribute('data-vc-confirm'))) e.preventDefault(); });
+            });
+        })();
+        </script>
+        <?php
+    }
 
     private static function handle_video_form(): ?array
         {
@@ -771,6 +930,16 @@ class VidCellar_Admin {
                     'storage_url' => $storage['url'],
                     'storage_status' => $storage['status'],
                 ]);
+                if ( $newVideoId > 0 ) {
+                    /**
+                     * A video was created or edited in wp-admin. Add-ons save
+                     * their own form fields here (nonce already verified).
+                     *
+                     * @param int    $videoId
+                     * @param string $context 'create' | 'edit'
+                     */
+                    do_action( 'vidcellar_video_saved', $newVideoId, 'create' );
+                }
     
                 if ($newVideoId <= 0) {
                     global $wpdb;
@@ -804,7 +973,6 @@ class VidCellar_Admin {
                 $title = trim( sanitize_text_field( (string) self::post_value('title') ) );
                 $description = sanitize_textarea_field( (string) self::post_value('description') );
                 $category = vidcellar_normalize_video_category((string) self::post_value('category'));
-                $price = 0.0;
                 $attachmentId = absint( self::post_value('trailer_attachment_id') );
     
                 if ($title === '') return ['type' => 'error', 'message' => 'Title is required.'];
@@ -816,7 +984,8 @@ class VidCellar_Admin {
                 $data = [
                     'title' => $title,
                     'description' => $description,
-                    'price' => $price,
+                    // Price is not edited here: Lite videos are free, and
+                    // VidCellar Pro manages pay-per-view prices itself.
                     'category' => $category,
                     'trailer_attachment_id' => $attachmentId,
                 ];
@@ -853,6 +1022,7 @@ class VidCellar_Admin {
                 }
     
                 vidcellar_update_video($videoId, $data);
+                do_action( 'vidcellar_video_saved', (int) $videoId, 'edit' );
     
                 if (isset($data['thumbnail']) && $oldThumbnail !== '' && $oldThumbnail !== $data['thumbnail']) {
                     wp_delete_file(trailingslashit(vidcellar_thumbnail_dir()) . basename($oldThumbnail));
@@ -896,18 +1066,209 @@ class VidCellar_Admin {
                 if (!empty($updated['streaming_filename']) && ($updated['streaming_status'] ?? '') === 'optimized') {
                     return ['type' => 'success', 'message' => 'Video optimized for smooth web streaming. Future playback will use the optimized copy.', 'video_id' => $videoId];
                 }
+                if (in_array($updated['streaming_status'] ?? '', ['queued', 'processing'], true)) {
+                    return ['type' => 'success', 'message' => 'Optimization started in the background. You can leave this page; the status updates when it is done.', 'video_id' => $videoId];
+                }
                 return ['type' => 'error', 'message' => 'The video could not be optimized: ' . ($updated['streaming_error'] ?? 'FFmpeg may not be available on this server.')];
             }
     
+            if (self::has_post_flag('vidcellar_build_hls')) {
+                $videoId = absint( self::post_value('video_id') );
+                check_admin_referer('vidcellar_build_hls_' . $videoId);
+                if ($videoId < 1) return ['type' => 'error', 'message' => 'Invalid video.'];
+                $status = VidCellar_ABR::schedule($videoId, true);
+                $updated = vidcellar_get_video($videoId);
+                if (in_array($status, ['queued', 'remote_processing'], true)) {
+                    return ['type' => 'success', 'message' => 'Adaptive (HLS) encoding queued. It runs in the background; until it is ready, viewers get the MP4 version.', 'video_id' => $videoId];
+                }
+                return ['type' => 'error', 'message' => 'Adaptive streaming could not start: ' . ((string) ($updated['abr_error'] ?? '') ?: 'unknown error.')];
+            }
+
+            if (self::has_post_flag('vidcellar_encrypt_hls')) {
+                $videoId = absint( self::post_value('video_id') );
+                check_admin_referer('vidcellar_encrypt_hls_' . $videoId);
+                $scheduled = VidCellar_HLS_Crypto::schedule($videoId);
+                if (is_wp_error($scheduled)) {
+                    return ['type' => 'error', 'message' => $scheduled->get_error_message()];
+                }
+                return ['type' => 'success', 'message' => 'Encryption started. Viewers keep watching the current version until every segment is encrypted, then the encrypted ladder replaces it.', 'video_id' => $videoId];
+            }
+
             if (self::has_post_flag('vidcellar_delete_video')) {
                 $videoId = absint( self::post_value('video_id') );
                 check_admin_referer('vidcellar_delete_video_' . $videoId);
                 vidcellar_delete_video($videoId);
-                return ['type' => 'success', 'message' => 'Video deleted. (The underlying file was left on disk — remove it manually if needed.)'];
+                return ['type' => 'success', 'message' => 'Video deleted. Its generated HLS renditions were removed; the original upload was left on disk — remove it manually if needed.'];
             }
     
             return null;
         }
+
+    /**
+     * Streaming status cell (MP4 optimization + adaptive HLS) for the Videos
+     * list. The same markup is returned by the live progress poller
+     * (VidCellar_Admin::ajax_progress), which swaps it in every few seconds
+     * while a job runs, so the percentage and bar actually move.
+     */
+    public static function status_cell_html(array $v, bool $withExtras = false): string
+    {
+        $active = in_array((string) ($v['streaming_status'] ?? ''), ['queued', 'processing'], true)
+            || in_array((string) ($v['abr_status'] ?? ''), ['queued', 'processing', 'remote_processing'], true)
+            || VidCellar_HLS_Crypto::in_progress((int) $v['id']);
+        $html = '<div class="vc-status-cell" data-vc-status="' . (int) $v['id'] . '" data-active="' . ($active ? '1' : '0') . '">';
+        $status = (string) ($v['streaming_status'] ?? '');
+        if (! empty($v['streaming_filename']) && 'optimized' === $status) {
+            $html .= '<span style="color:#157347;font-weight:600;">✓ Optimized</span>';
+        } elseif ('processing' === $status) {
+            $p = VidCellar_Transcoder::progress($v);
+            $html .= '<span style="color:#996800;">MP4: optimizing' . ($p['known'] ? ' ' . (int) $p['percent'] . '%' : '…') . '</span>';
+            $html .= self::progress_bar($p['known'] ? (int) $p['percent'] : -1, 'MP4 optimization');
+        } elseif ('queued' === $status) {
+            $html .= '<span style="color:#996800;">MP4: queued</span>';
+        } elseif ('unavailable' === $status) {
+            $html .= '<span style="color:#b32d2e;">FFmpeg unavailable</span>';
+        } elseif ('error' === $status) {
+            $html .= '<span style="color:#b32d2e;">Error</span>';
+        } else {
+            $html .= '<span style="color:#666;">Not optimized</span>';
+        }
+        $html .= '<br>' . self::abr_status_html($v);
+        if ($withExtras) {
+            // Add-on status lines (e.g. VidCellar Pro cloud offload).
+            ob_start();
+            do_action('vidcellar_admin_video_status', $v);
+            $html .= (string) ob_get_clean();
+        }
+        return $html . '</div>';
+    }
+
+    /**
+     * @param int $percent 0–100, or -1 for an indeterminate (striped) bar.
+     */
+    private static function progress_bar(int $percent, string $label): string
+    {
+        $indeterminate = $percent < 0;
+        $width = $indeterminate ? 100 : max(0, min(100, $percent));
+        return '<div class="vc-progress' . ($indeterminate ? ' vc-progress--indeterminate' : '') . '" role="progressbar" aria-label="' . esc_attr($label) . '" data-value="' . ($indeterminate ? '' : (int) $width) . '">'
+            . '<span class="vc-progress__fill" style="width:' . (int) $width . '%"></span>'
+            . '</div>';
+    }
+
+    private static function clock(int $seconds): string
+    {
+        $seconds = max(0, $seconds);
+        $h = intdiv($seconds, 3600);
+        $m = intdiv($seconds % 3600, 60);
+        $s = $seconds % 60;
+        return $h > 0 ? sprintf('%d:%02d:%02d', $h, $m, $s) : sprintf('%d:%02d', $m, $s);
+    }
+
+    /**
+     * Adaptive streaming status for the Videos list, with a real progress bar.
+     */
+    private static function abr_status_html(array $video): string
+    {
+        $sum = VidCellar_ABR::summary($video);
+        $lock = ! empty($sum['encrypted']) ? ' <span title="AES-128 encrypted" style="color:#157347;">🔒 AES-128</span>' : '';
+        switch ($sum['status']) {
+            case 'ready':
+                if ('encrypting' === $sum['phase']) {
+                    return '<span style="color:#157347;font-weight:600;">✓ HLS</span> <small>' . esc_html(implode(' · ', $sum['labels'])) . '</small><br>'
+                        . '<span style="color:#996800;">Encrypting segments (AES-128) ' . (int) $sum['percent'] . '%</span>'
+                        . self::progress_bar((int) $sum['percent'], 'HLS encryption')
+                        . '<small class="vc-progress-meta">Viewers keep watching the current version until encryption finishes.</small>';
+                }
+                $text = '<span style="color:#157347;font-weight:600;">✓ HLS</span>' . $lock . ' <small>' . esc_html(implode(' · ', $sum['labels']) ?: (string) ($video['abr_provider'] ?? '')) . '</small>';
+                if ('' !== $sum['error']) {
+                    $text .= '<br><small style="color:#996800;">' . esc_html($sum['error']) . '</small>';
+                }
+                return $text;
+            case 'processing':
+                if ('encrypting' === $sum['phase']) {
+                    return '<span style="color:#996800;">HLS: encrypting segments (AES-128) ' . (int) $sum['percent'] . '%</span>'
+                        . self::progress_bar((int) $sum['percent'], 'HLS encryption');
+                }
+                if ('' === $sum['current']) {
+                    return '<span style="color:#996800;">HLS: preparing…</span>' . self::progress_bar(-1, 'HLS encoding');
+                }
+                $line = '<span style="color:#996800;">HLS: encoding ' . esc_html($sum['current']) . ' <strong>' . ($sum['known'] ? (int) $sum['percent'] . '%' : esc_html(self::clock((int) $sum['encoded']))) . '</strong></span>';
+                $bar = self::progress_bar($sum['known'] ? (int) $sum['percent'] : -1, 'HLS encoding');
+                $details = [];
+                if ($sum['known']) {
+                    $details[] = esc_html(self::clock((int) $sum['encoded']) . ' of ' . self::clock((int) $sum['duration']));
+                }
+                if ($sum['speed'] > 0) {
+                    $details[] = esc_html(number_format_i18n((float) $sum['speed'], 1) . '× realtime');
+                }
+                if ($sum['eta'] > 0) {
+                    $details[] = esc_html('~' . human_time_diff(time(), time() + (int) $sum['eta']) . ' left');
+                }
+                $details[] = (int) $sum['ready'] . '/' . (int) $sum['total'] . ' renditions done';
+                if ($sum['total'] > 1 && $sum['ready'] > 0) {
+                    $details[] = 'overall ' . (int) $sum['overall'] . '%';
+                }
+                if ('' !== $sum['encoder']) {
+                    $details[] = esc_html($sum['encoder']);
+                }
+                return $line . $bar . '<small class="vc-progress-meta">' . implode(' · ', $details) . '</small>';
+            case 'queued':
+                return '<span style="color:#996800;">HLS: queued</span>' . self::progress_bar(-1, 'HLS queued');
+            case 'remote_processing':
+                return '<span style="color:#996800;">HLS: processing at ' . esc_html((string) ($video['abr_provider'] ?? 'provider')) . '</span>' . self::progress_bar(-1, 'HLS remote processing');
+            case 'unavailable':
+            case 'error':
+                return '<span style="color:#b32d2e;">HLS: ' . esc_html('unavailable' === $sum['status'] ? 'unavailable' : 'failed') . '</span><br><small style="color:#b32d2e;">' . esc_html($sum['error']) . '</small>';
+            default:
+                return '<span style="color:#666;">HLS: not built</span>';
+        }
+    }
+
+    /**
+     * AJAX: live status for the Videos screen. Also advances the jobs, so a
+     * site whose WP-Cron only runs on visitor traffic still makes progress
+     * while an administrator watches the list.
+     */
+    public static function ajax_progress(): void
+    {
+        if (! current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Forbidden'], 403);
+        }
+        check_ajax_referer('vidcellar_progress', 'nonce');
+        $ids = isset($_POST['ids']) ? array_slice(array_filter(array_map('absint', (array) wp_unslash($_POST['ids']))), 0, 50) : [];
+        $out = [];
+        foreach ($ids as $id) {
+            $video = vidcellar_get_video($id);
+            if (! $video) {
+                continue;
+            }
+            // Throttle the job nudge to one per video every 10 seconds.
+            $key = 'vidcellar_nudge_' . $id;
+            if (! get_transient($key)) {
+                set_transient($key, 1, 10);
+                if (in_array((string) $video['abr_status'], ['queued', 'processing'], true)) {
+                    VidCellar_ABR::tick($id);
+                }
+                VidCellar_Transcoder::nudge($id);
+                if (VidCellar_HLS_Crypto::in_progress($id) && 'ready' === (string) $video['abr_status']) {
+                    VidCellar_HLS_Crypto::tick($id, 3.0); // short slice; the cron job does the rest
+                }
+                $video = vidcellar_get_video($id);
+            }
+            $sum = VidCellar_ABR::summary($video);
+            $active = in_array((string) ($video['streaming_status'] ?? ''), ['queued', 'processing'], true)
+                || in_array((string) ($video['abr_status'] ?? ''), ['queued', 'processing', 'remote_processing'], true)
+                || VidCellar_HLS_Crypto::in_progress($id);
+            $out[$id] = [
+                'active'  => $active,
+                'status'  => $sum['status'],
+                'phase'   => $sum['phase'],
+                'percent' => (int) $sum['percent'],
+                'overall' => (int) $sum['overall'],
+                'html'    => wp_kses_post(self::status_cell_html($video, true)),
+            ];
+        }
+        wp_send_json_success($out);
+    }
 
     /**
      * Move an uploaded file using WordPress' filesystem abstraction.

@@ -67,6 +67,21 @@ class VidCellar_Stream
             exit('Video not found');
         }
 
+        // 2.2 content protection: signed link + Origin/Referer allow-list,
+        // and no clear MP4 when an encrypted HLS ladder exists.
+        VidCellar_Security::guard_mp4_request($videoId, $video);
+        $token = isset( $_GET[ VidCellar_Security::PARAM ] ) ? sanitize_text_field( wp_unslash( $_GET[ VidCellar_Security::PARAM ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Signed media URL.
+        if ( '' === $token ) {
+            // Unsigned (legacy) request: decide by the viewer's own cookies.
+            $decision = VidCellar_Security::viewer_decision( $video );
+            if ( ! $decision['allowed'] ) {
+                status_header( is_user_logged_in() ? 403 : 401 );
+                nocache_headers();
+                exit( 'Access denied' );
+            }
+        }
+        VidCellar_Security::send_cors_headers();
+
         $originalPath = trailingslashit(vidcellar_storage_dir()) . $video['video_filename'];
         $streamingPath = !empty($video['streaming_filename'])
             ? trailingslashit(vidcellar_storage_dir()) . $video['streaming_filename']
@@ -84,7 +99,11 @@ class VidCellar_Stream
         exit;
     }
 
-    private static function stream_file(string $path): void
+    /**
+     * Range-capable byte streaming. Public since 1.2.0 so the HLS endpoint can
+     * reuse it for init/media segments.
+     */
+    public static function stream_file(string $path, string $mime = '', string $cacheControl = 'private, max-age=86400'): void
     {
         $size = filesize($path);
         if ($size === false || $size < 1) {
@@ -92,7 +111,9 @@ class VidCellar_Stream
             exit('Video file is empty or unavailable');
         }
 
-        $mime = function_exists('mime_content_type') ? (mime_content_type($path) ?: '') : '';
+        if ('' === $mime) {
+            $mime = function_exists('mime_content_type') ? (mime_content_type($path) ?: '') : '';
+        }
         if (!$mime) {
             $mime = 'video/mp4';
         }
@@ -117,8 +138,8 @@ class VidCellar_Stream
         // Allow the browser to retain already-downloaded protected ranges.
         // This reduces repeated range requests while keeping the response
         // private to the visitor's browser.
-        header('Cache-Control: private, max-age=86400');
-        header('Vary: Range');
+        header('Cache-Control: ' . $cacheControl);
+        header('Vary: Range', false);
         header('X-Content-Type-Options: nosniff');
         header('Accept-Ranges: bytes');
         header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $lastModified) . ' GMT');

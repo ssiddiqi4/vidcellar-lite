@@ -53,9 +53,7 @@ if ( ! function_exists( 'vidcellar_video_categories' ) ) {
     function vidcellar_video_categories(): array {
         global $wpdb;
 
-        $saved = get_option( 'vidcellar_video_categories', null );
-        // Seed "General" only on a fresh install; an empty saved list means the admin deleted every category.
-        $seed  = ! is_array( $saved );
+        $saved = get_option( 'vidcellar_video_categories', [] );
         if ( ! is_array( $saved ) ) {
             $saved = [];
         }
@@ -78,7 +76,7 @@ if ( ! function_exists( 'vidcellar_video_categories' ) ) {
 
         $categories = array_values( $categories );
 
-        if ( empty( $categories ) && $seed ) {
+        if ( empty( $categories ) ) {
             $categories = [ 'General' ];
         }
 
@@ -158,162 +156,129 @@ if ( ! function_exists( 'vidcellar_add_video_category' ) ) {
     }
 }
 
-if ( ! function_exists( 'vidcellar_video_category_counts' ) ) {
+if ( ! function_exists( 'vidcellar_category_video_counts' ) ) {
     /**
-     * Count the videos in each category.
+     * Number of videos per category slug.
      *
-     * @return array Video counts keyed by category slug.
+     * @return array<string,int>
      */
-    function vidcellar_video_category_counts(): array {
+    function vidcellar_category_video_counts(): array {
         global $wpdb;
-
-        $table  = vidcellar_videos_table();
-        $rows   = $wpdb->get_results( $wpdb->prepare( "SELECT category, COUNT(*) AS total FROM %i GROUP BY category", $table ), ARRAY_A );
-        $counts = [];
+        $rows = $wpdb->get_results( $wpdb->prepare( 'SELECT category, COUNT(*) AS n FROM %i GROUP BY category', vidcellar_videos_table() ), ARRAY_A );
+        $out = [];
         foreach ( (array) $rows as $row ) {
-            $slug = vidcellar_normalize_video_category( (string) $row['category'] );
-            if ( '' !== $slug ) {
-                $counts[ $slug ] = ( $counts[ $slug ] ?? 0 ) + (int) $row['total'];
-            }
+            $out[ (string) $row['category'] ] = (int) $row['n'];
         }
-
-        return $counts;
-    }
-}
-
-if ( ! function_exists( 'vidcellar_delete_video_category' ) ) {
-    /**
-     * Delete an administrator-defined video category.
-     *
-     * Videos in the deleted category move to "General" when it remains,
-     * otherwise to the first remaining category. When the last category is
-     * deleted, its videos become uncategorized.
-     *
-     * @param string $category Category name or slug.
-     * @return array
-     */
-    function vidcellar_delete_video_category( string $category ): array {
-        global $wpdb;
-
-        if ( ! current_user_can( 'manage_options' ) ) {
-            return [ 'success' => false, 'error' => 'You do not have permission to delete categories.' ];
-        }
-
-        $slug       = vidcellar_normalize_video_category( $category );
-        $categories = vidcellar_video_categories();
-        $name       = '';
-        $remaining  = [];
-        foreach ( $categories as $existing ) {
-            if ( sanitize_title( $existing ) === $slug ) {
-                $name = $existing;
-            } else {
-                $remaining[] = $existing;
-            }
-        }
-
-        if ( '' === $slug || '' === $name ) {
-            return [ 'success' => false, 'error' => 'That category no longer exists.' ];
-        }
-
-        $target = $remaining[0] ?? '';
-        foreach ( $remaining as $existing ) {
-            if ( 'general' === sanitize_title( $existing ) ) {
-                $target = $existing;
-                break;
-            }
-        }
-
-        // Video rows store the slug, but older rows may hold the name, so match both forms.
-        $table  = vidcellar_videos_table();
-        $stored = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT category FROM %i WHERE category <> ''", $table ) );
-        $moved  = 0;
-        foreach ( (array) $stored as $value ) {
-            if ( vidcellar_normalize_video_category( (string) $value ) !== $slug ) {
-                continue;
-            }
-            $updated = $wpdb->update( $table, [ 'category' => '' === $target ? '' : vidcellar_normalize_video_category( $target ) ], [ 'category' => $value ], [ '%s' ], [ '%s' ] );
-            if ( false === $updated ) {
-                return [ 'success' => false, 'error' => 'Could not move the videos out of this category. Nothing was deleted.' ];
-            }
-            $moved += (int) $updated;
-        }
-
-        update_option( 'vidcellar_video_categories', array_values( $remaining ), false );
-
-        return [ 'success' => true, 'category' => $name, 'moved' => $moved, 'target' => $target ];
+        return $out;
     }
 }
 
 if ( ! function_exists( 'vidcellar_rename_video_category' ) ) {
     /**
-     * Rename an administrator-defined video category.
+     * Rename a category. Every video in it, its access rule and the
+     * category list move to the new name in one step. Renaming only the
+     * capitalisation ("comedy" → "Comedy") keeps the slug.
      *
-     * Videos in the category keep it under its new name.
-     *
-     * @param string $category Current category name or slug.
-     * @param string $new_name New category name.
-     * @return array
+     * @param string $old_category Current name or slug.
+     * @param string $new_name     New display name.
+     * @return array{success:bool,error?:string,category?:string,moved?:int}
      */
-    function vidcellar_rename_video_category( string $category, string $new_name ): array {
-        global $wpdb;
-
+    function vidcellar_rename_video_category( string $old_category, string $new_name ): array {
         if ( ! current_user_can( 'manage_options' ) ) {
             return [ 'success' => false, 'error' => 'You do not have permission to edit categories.' ];
         }
-
+        $old_slug = vidcellar_normalize_video_category( $old_category );
         $new_name = trim( sanitize_text_field( $new_name ) );
-        if ( '' === $new_name ) {
-            return [ 'success' => false, 'error' => 'Please enter a category name.' ];
+        $new_slug = sanitize_title( $new_name );
+        if ( '' === $old_slug ) {
+            return [ 'success' => false, 'error' => 'Unknown category.' ];
+        }
+        if ( '' === $new_name || '' === $new_slug ) {
+            return [ 'success' => false, 'error' => 'Please enter a valid category name.' ];
         }
         if ( strlen( $new_name ) > 50 ) {
             return [ 'success' => false, 'error' => 'Category names must be 50 characters or fewer.' ];
         }
-        $new_slug = sanitize_title( $new_name );
-        if ( '' === $new_slug ) {
-            return [ 'success' => false, 'error' => 'Please enter a valid category name.' ];
-        }
-
-        $slug       = vidcellar_normalize_video_category( $category );
         $categories = vidcellar_video_categories();
-        $old_name   = '';
+        $found = false;
         foreach ( $categories as $existing ) {
-            $existing_slug = sanitize_title( $existing );
-            if ( $existing_slug === $slug ) {
-                $old_name = $existing;
-            } elseif ( $existing_slug === $new_slug ) {
-                return [ 'success' => false, 'error' => sprintf( 'A category named "%s" already exists.', $existing ) ];
+            $slug = sanitize_title( $existing );
+            if ( $slug === $old_slug ) {
+                $found = true;
+            } elseif ( $slug === $new_slug ) {
+                return [ 'success' => false, 'error' => 'Another category already uses that name. Delete it and move its videos instead of merging by rename.' ];
             }
         }
-
-        if ( '' === $slug || '' === $old_name ) {
-            return [ 'success' => false, 'error' => 'That category no longer exists.' ];
+        if ( ! $found ) {
+            return [ 'success' => false, 'error' => 'Unknown category.' ];
         }
 
-        // Video rows store the slug, but older rows may hold the name, so match both forms.
+        global $wpdb;
         $moved = 0;
-        if ( $new_slug !== $slug ) {
-            $table  = vidcellar_videos_table();
-            $stored = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT category FROM %i WHERE category <> ''", $table ) );
-            foreach ( (array) $stored as $value ) {
-                if ( vidcellar_normalize_video_category( (string) $value ) !== $slug ) {
-                    continue;
-                }
-                $updated = $wpdb->update( $table, [ 'category' => $new_slug ], [ 'category' => $value ], [ '%s' ], [ '%s' ] );
-                if ( false === $updated ) {
-                    return [ 'success' => false, 'error' => 'Could not update the videos in this category. The name was not changed.' ];
-                }
-                $moved += (int) $updated;
-            }
+        if ( $new_slug !== $old_slug ) {
+            $moved = (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET category = %s WHERE category = %s', vidcellar_videos_table(), $new_slug, $old_slug ) );
+            /** A category slug changed (add-ons move per-category settings). */
+            do_action( 'vidcellar_category_renamed', $old_slug, $new_slug );
         }
-
-        $renamed = [];
+        $updated = [];
         foreach ( $categories as $existing ) {
-            $renamed[] = sanitize_title( $existing ) === $slug ? $new_name : $existing;
+            $updated[] = sanitize_title( $existing ) === $old_slug ? $new_name : $existing;
         }
-        natcasesort( $renamed );
-        update_option( 'vidcellar_video_categories', array_values( $renamed ), false );
+        natcasesort( $updated );
+        update_option( 'vidcellar_video_categories', array_values( $updated ), false );
 
-        return [ 'success' => true, 'old' => $old_name, 'category' => $new_name, 'moved' => $moved ];
+        /** Fires after a category was renamed. */
+        do_action( 'vidcellar_category_renamed', $old_slug, $new_slug, $new_name );
+        return [ 'success' => true, 'category' => $new_name, 'moved' => $moved ];
+    }
+}
+
+if ( ! function_exists( 'vidcellar_delete_video_category' ) ) {
+    /**
+     * Delete a category. Its videos are moved to $reassign_to (a category
+     * name/slug) or left without a category when $reassign_to is ''.
+     * Videos are never deleted.
+     *
+     * @return array{success:bool,error?:string,moved?:int}
+     */
+    function vidcellar_delete_video_category( string $category, string $reassign_to = '' ): array {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            return [ 'success' => false, 'error' => 'You do not have permission to delete categories.' ];
+        }
+        $slug = vidcellar_normalize_video_category( $category );
+        $target = vidcellar_normalize_video_category( $reassign_to );
+        if ( '' === $slug ) {
+            return [ 'success' => false, 'error' => 'Unknown category.' ];
+        }
+        if ( $target === $slug ) {
+            return [ 'success' => false, 'error' => 'Choose a different category to move the videos to.' ];
+        }
+        $categories = vidcellar_video_categories();
+        $slugs = array_map( 'sanitize_title', $categories );
+        if ( ! in_array( $slug, $slugs, true ) ) {
+            return [ 'success' => false, 'error' => 'Unknown category.' ];
+        }
+        if ( count( $slugs ) <= 1 ) {
+            return [ 'success' => false, 'error' => 'The library needs at least one category. Add another category first, then delete this one.' ];
+        }
+        if ( '' !== $target && ! in_array( $target, $slugs, true ) ) {
+            return [ 'success' => false, 'error' => 'The category to move videos to does not exist.' ];
+        }
+
+        global $wpdb;
+        $moved = (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET category = %s WHERE category = %s', vidcellar_videos_table(), $target, $slug ) );
+        /** A category was deleted (add-ons drop per-category settings). */
+        do_action( 'vidcellar_category_deleted', $slug );
+        $remaining = array_values( array_filter( $categories, static function ( $name ) use ( $slug ) {
+            return sanitize_title( $name ) !== $slug;
+        } ) );
+        // vidcellar_video_categories() falls back to "General" when the list is
+        // empty; store the empty list so the deleted name does not come back.
+        update_option( 'vidcellar_video_categories', $remaining, false );
+
+        /** Fires after a category was deleted. */
+        do_action( 'vidcellar_category_deleted', $slug, $target, $moved );
+        return [ 'success' => true, 'moved' => $moved ];
     }
 }
 
@@ -360,6 +325,24 @@ function vidcellar_stream_url(int $videoId): string
     // route: REST responses go through WP's envelope/formatting machinery,
     // which fights with raw ranged byte-streaming for video playback.
     return add_query_arg('vc_stream', $videoId, home_url('/'));
+}
+
+/**
+ * Adaptive (HLS) master playlist URL for a video, or '' when the ladder is
+ * not ready. Players must always keep vidcellar_stream_url() as fallback.
+ */
+function vidcellar_hls_url(array $video): string
+{
+    if ('ready' !== ($video['abr_status'] ?? '') || empty($video['abr_manifest'])) {
+        return '';
+    }
+    $manifest = (string) $video['abr_manifest'];
+    if (0 === strpos($manifest, 'https://')) {
+        // Cloud provider (Bunny/Cloudflare/MediaConvert+CloudFront…). Hook
+        // this filter to add the provider's signed-URL token if required.
+        return esc_url_raw((string) apply_filters('vidcellar_remote_manifest_url', $manifest, $video));
+    }
+    return add_query_arg('vc_hls', (int) $video['id'], home_url('/'));
 }
 
 // ---------------------------------------------------------------------
@@ -539,6 +522,16 @@ function vidcellar_update_video(int $id, array $data): void
 function vidcellar_delete_video(int $id): void
 {
     global $wpdb;
+    $video = vidcellar_get_video($id);
+    if ($video) {
+        /** Fires before a video row is deleted (e.g. to remove offloaded copies). */
+        do_action('vidcellar_video_deleted', $id, $video);
+    }
+    // Derived HLS renditions are regenerated on demand, so remove them with
+    // the video. The original upload is still left untouched.
+    if (class_exists('VidCellar_ABR')) {
+        VidCellar_ABR::purge($id, false);
+    }
     $wpdb->delete(vidcellar_videos_table(), ['id' => $id]);
 }
 

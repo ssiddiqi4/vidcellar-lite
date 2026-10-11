@@ -1,0 +1,70 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "vidcellar/video",
+	"version": "2.0.0",
+	"title": "VidCellar Video",
+	"category": "media",
+	"icon": "video-alt3",
+	"description": "Embed a VidCellar video in the white-label player: adaptive (HLS) streaming, chapters, subtitles, audio languages, searchable transcript and sticky mini-player.",
+	"keywords": [
+		"video",
+		"player",
+		"vidcellar",
+		"hls"
+	],
+	"textdomain": "vidcellar-lite",
+	"attributes": {
+		"videoId": {
+			"type": "number",
+			"default": 0
+		},
+		"showTitle": {
+			"type": "boolean",
+			"default": false
+		},
+		"loading": {
+			"type": "string",
+			"enum": [
+				"auto",
+				"eager",
+				"lazy"
+			],
+			"default": "auto"
+		},
+		"sticky": {
+			"type": "string",
+			"enum": [
+				"default",
+				"yes",
+				"no"
+			],
+			"default": "default"
+		},
+		"transcript": {
+			"type": "string",
+			"enum": [
+				"default",
+				"yes",
+				"open",
+				"no"
+			],
+			"default": "default"
+		}
+	},
+	"supports": {
+		"html": false,
+		"align": [
+			"wide",
+			"full"
+		],
+		"spacing": {
+			"margin": true
+		}
+	},
+	"editorScript": "file:./editor.js",
+	"style": [
+		"vidcellar",
+		"vidcellar-player"
+	]
+}

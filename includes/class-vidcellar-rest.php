@@ -18,8 +18,14 @@ class VidCellar_REST {
     }
     public static function permission( WP_REST_Request $request ): bool {
         if ( is_user_logged_in() ) { return current_user_can( 'read' ); }
-        $nonce = $request->get_header( 'X-WP-Nonce' );
-        return '' !== $nonce && (bool) wp_verify_nonce( $nonce, 'wp_rest' );
+        $nonce = (string) $request->get_header( 'X-WP-Nonce' );
+        if ( '' === $nonce ) {
+            return false;
+        }
+        if ( ! wp_verify_nonce( $nonce, 'wp_rest' ) ) {
+            return false;
+        }
+        return true;
     }
     public static function handle_rate_video( WP_REST_Request $request ) {
         $video_id = absint( $request->get_param( 'video_id' ) );

@@ -550,3 +550,96 @@
   .vc-player-setting { min-height: 58px !important; font-size: 14px !important; gap: 10px !important; padding: 0 14px !important; }
   .vc-speed-select { min-width: 78px !important; height: 36px !important; font-size: 13px !important; }
 }
+
+/* ------------------------------------------------------------------
+ * 1.2.0 — Facade player (poster + play button, no <video> until click)
+ *
+ * CLS: the box is sized by aspect-ratio (also inlined on the element, so it
+ * holds even if this stylesheet arrives late) and the poster is absolutely
+ * positioned inside it, so neither the image nor the injected <video> can
+ * change the layout.
+ * ------------------------------------------------------------------ */
+.vc-player--facade { contain: layout paint; }
+.vc-facade {
+  position: absolute;
+  inset: 0;
+  z-index: 110;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.vc-facade--noposter { background: linear-gradient(135deg, #1f2937 0%, #000 100%); }
+.vc-facade-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  display: block;
+}
+.vc-facade-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 76px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, .35);
+  transition: transform .15s ease, background-color .15s ease;
+}
+.vc-facade-play svg { width: 34px; height: 34px; margin-left: 4px; fill: #fff; }
+.vc-facade:hover .vc-facade-play,
+.vc-facade:focus-visible .vc-facade-play { background: rgba(0, 0, 0, .88); transform: translate(-50%, -50%) scale(1.06); }
+.vc-facade:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.vc-facade--loading { cursor: progress; }
+.vc-facade--loading .vc-facade-play svg { opacity: 0; }
+.vc-facade--loading .vc-facade-play::after {
+  content: "";
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border: 3px solid rgba(255, 255, 255, .3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: vc-facade-spin .8s linear infinite;
+}
+@keyframes vc-facade-spin { to { transform: rotate(360deg); } }
+.vc-quality { color: #fff; font-size: 12px; opacity: .85; margin-right: 6px; white-space: nowrap; }
+.vc-quality:empty { display: none; }
+.vc-player-title { margin: 16px 0 8px; }
+
+/* Trailer facade → native controls after click. */
+.vc-trailer-player {
+  position: relative;
+  width: 100%;
+  max-width: 1000px;
+  margin: 8px 0 24px;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.vc-trailer-player > video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+@media (max-width: 600px) {
+  .vc-facade-play { width: 62px; height: 62px; }
+  .vc-facade-play svg { width: 28px; height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vc-facade-play { transition: none; }
+  .vc-facade--loading .vc-facade-play::after { animation-duration: 2.4s; }
+}

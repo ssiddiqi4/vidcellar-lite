@@ -1,0 +1,29 @@
+/* VidCellar admin: Player and Captions & Chapters screens. GPLv2 or later. */
+.vcp-admin-layout { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 24px; align-items: start; }
+@media (max-width: 1280px) { .vcp-admin-layout { grid-template-columns: 1fr; } }
+.vcp-admin-form { background: #fff; border: 1px solid #dcdcde; padding: 0 20px 8px; margin-top: 16px; }
+.vcp-admin-tabs { margin: 0 -20px 8px; padding: 12px 20px 0; }
+.vcp-admin-panel[hidden] { display: none; }
+.vcp-admin-check { display: inline-flex; gap: 6px; align-items: center; margin: 0 16px 8px 0; }
+.vcp-admin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; }
+.vcp-admin-grid--tight { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
+.vcp-admin-grid .vcp-admin-check { margin: 0 0 6px; }
+.vcp-logo-preview img { display: block; max-width: 160px; max-height: 80px; margin-bottom: 8px; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px; padding: 4px; }
+.vcp-admin-preview { position: sticky; top: 46px; margin-top: 16px; }
+.vcp-admin-preview h2 { margin-top: 0; }
+.vcp-preview { background: linear-gradient(135deg, #3a4a63 0%, #11151c 60%, #000 100%); position: relative; width: 100%; overflow: hidden; }
+.vcp-preview .vcp-big-play { display: flex; }
+.vcp-video-picker { margin: 16px 0; display: flex; gap: 10px; align-items: center; }
+.vcp-tracks-form h2 { margin-top: 28px; }
+.vcp-tracks-table { max-width: 1100px; }
+.vcp-tracks-table td { vertical-align: middle; }
+.vcp-tracks-table tbody:empty::after { content: "—"; display: block; padding: 10px; color: #646970; }
+.vcp-file-name { margin-left: 8px; color: #50575e; }
+.vcp-chapter-modes label { display: inline-flex; gap: 6px; align-items: center; margin: 0 18px 10px 0; }
+.vcp-chapter-panel { max-width: 760px; }
+.vcp-preview .vcp-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
+.vcp-preview .vcp-big-play { width: 56px !important; height: 56px !important; top: 42% !important; }
+.vcp-preview .vcp-big-play .vcp-icon { width: 28px !important; height: 28px !important; }
+.vcp-preview .vcp-captions { bottom: 64px !important; }
+.vcp-preview .vcp-cue { font-size: calc(var(--vcp-caption-size) * .7); }
+.vcp-preview .vcp-bar { opacity: 1; transform: none; }

@@ -1,10 +1,11 @@
 === VidCellar Lite ===
 Contributors: ssiddiqi4
-Tags: video, video streaming, video player, video categories
+Donate link: https://paypal.me/SSiddiqi275
+Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.13
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,10 +15,18 @@ A free WordPress video library with secure local playback, categories, ratings, 
 
 VidCellar Lite is a standalone GPLv2-or-later WordPress plugin for managing and playing videos on your own WordPress site. It does not require an external account or a license key. It is suitable for hosting online streaming libraries, film and music festival videos, webinars, training, and enterprise videos.
 
-Start with VidCellar Lite, a free core video platform for managing and streaming videos from your WordPress website. An optional Pro add-on is available separately for advanced monetization, cloud storage, paid-content access, analytics, advertisement insertion, and other premium features.
+Start with VidCellar Lite, a free core video platform for managing and streaming videos from your WordPress website. An [optional Pro](https://canvasly.pro/vidcellar) add-on is available separately for advanced monetization, cloud storage, paid-content access, analytics, advertisement insertion, and other premium features.
+
+Unlock full potential of video streaming with [VidCellar Pro](https://canvasly.pro/vidcellar), with paid contents with pay-per-view, or membership,  advanced analytics, E-mail marketing, and advertisement revenue, emoji and much more..
 
 Features include:
 
+* White-label HTML5 player (no third-party branding): custom colours, your own logo/watermark, and a choice of which controls appear.
+* Chapters with timeline markers and hover titles (WebVTT file, timestamp list, or timestamps in the description).
+* Multi-language WebVTT subtitles and alternate audio languages.
+* Searchable, synchronised transcript (below or beside the video).
+* Playback speeds 0.25× to 2×, HLS quality selector (Auto/1080p/720p/…), Picture-in-Picture, theater mode and fullscreen.
+* Sticky mini-player that docks to a screen corner on scroll, with mobile options.
 * Video library and Watch pages.
 * Administrator-managed video categories.
 * Secure local video storage and playback.
@@ -26,18 +35,29 @@ Features include:
 * Video thumbnails and optional trailers.
 * Ratings and view counts.
 * Background video optimization when FFmpeg is available on the server.
+* Adaptive bitrate streaming (HLS): each upload is encoded into 1080p/720p/480p/360p renditions in the background, and the player switches quality automatically to match the viewer's connection. Native HLS on Safari/iOS, bundled hls.js elsewhere, MP4 fallback everywhere.
+* Fast, lightweight player: a poster-and-play-button "facade" loads no video element and no player library until the visitor presses play, which keeps pages fast and Core Web Vitals healthy.
+* "VidCellar Video" block and `[vidcellar_player id="…"]` shortcode to embed a single video anywhere.
+* Content protection (VidCellar → Content Protection):
+  * AES-128 encrypted HLS: every segment is encrypted on disk and in transit; each rendition has its own key, issued only against a valid signed link.
+  * Signed, short-lived links (HMAC-SHA256) for playlists, keys, segments and MP4, refreshed in the background while a viewer watches. Optional binding to the viewer's network.
+  * Anti-hotlinking: Origin/Referer allow-list, CORS and Cross-Origin-Resource-Policy, plus generated nginx and Apache rules (X-Accel-Redirect / X-Sendfile and nginx auth_request supported).
+  * Dynamic watermark drawn over the video with the viewer's email, username, IP address, a live timestamp and a traceable session ID; it moves and changes opacity every few seconds and resists removal with developer tools.
+  * Viewer-session log to trace a leaked recording from the session ID in its watermark.
+* Categories can be renamed or deleted (videos are moved, never deleted).
+* Trailers open in a pop-up player.
 * Responsive HTML5 video playback.
 * WordPress-native administration, permissions, nonces, and REST APIs.
 * Optional deletion of plugin data during uninstall; data is retained by default.
 
-VidCellar Lite is fully usable on its own. Paid monetization, payment gateways, coupons, advertising controls, commercial storage integrations, and advanced revenue features are provided separately by an optional Pro add-on.
+VidCellar Lite is fully usable on its own. Paid monetization, payment gateways, coupons, advertising controls, commercial storage integrations, and advanced revenue features are provided separately by an optional [Pro add-on](https://canvasly.pro/vidcellar).
 
 == Installation ==
 
 1. In WordPress, go to **Plugins > Add New Plugin > Upload Plugin**.
 2. Upload the VidCellar Lite ZIP and activate the plugin.
 3. Open **VidCellar > Videos** to add videos.
-4. Use the automatically created Videos and Watch pages, or place `[vidcellar_browse]` and `[vidcellar_video]` shortcode on your own pages.
+4. Use the automatically created Videos and Watch pages, or place `[vidcellar_browse]` and `[vidcellar_video]` shortcode on your own pages. To embed one video in any post, use the **VidCellar Video** block or `[vidcellar_player id="12"]`.
 5. Configure your video categories under **VidCellar > Categories**.
 
 == Frequently Asked Questions ==
@@ -52,7 +72,7 @@ Yes. The built-in resumable uploader supports files up to 30 GiB, subject to ava
 
 = Does Lite process payments? =
 
-No. Payment and monetization features are not included in Lite. They are available separately in an optional Pro add-on.
+No. Payment and monetization features are not included in Lite. They are available separately in an optional [Pro add-on](https://canvasly.pro/vidcellar).
 
 = Where are videos stored? =
 
@@ -61,6 +81,14 @@ Lite stores uploaded videos in protected local storage under the WordPress uploa
 = Does VidCellar Lite send my video data to an external service? =
 
 No. Lite does not require an external video service and does not send video files to a remote video server. Video data and plugin records remain on the WordPress installation unless the site administrator separately configures another service.
+
+= What does adaptive streaming need on my server? =
+
+Local HLS encoding needs FFmpeg and ffprobe installed on the server, PHP's `proc_open()` enabled, and a Linux/macOS host. VidCellar shows a checklist under **VidCellar > Settings**. Without these, videos still play as MP4. Encoding runs in the background, one rendition at a time; on low-traffic sites, a real server cron job (instead of WP-Cron) makes jobs progress faster. Action Scheduler is used automatically when another plugin (for example WooCommerce) provides it.
+
+= Are HLS segments protected? =
+
+Yes. Playlists and segments are stored in the same protected folder as the videos and are served through WordPress with short-lived signed URLs.
 
 = How do I change the Watch-page heading? =
 
@@ -80,7 +108,7 @@ VidCellar Lite does not require registration with an external video service and 
 
 == Upgrade to Pro ==
 
-An optional Pro add-on is a separate premium product that is not included in this WordPress.org plugin. The Lite plugin remains fully usable without Pro. Optional Pro information and purchase links are shown only inside the WordPress administration area.
+An [optional Pro](https://canvasly.pro/vidcellar) add-on is a separate premium product that is not included in this WordPress.org plugin. The Lite plugin remains fully usable without Pro. Optional Pro information and purchase links are shown only inside the WordPress administration area.
 
 == Screenshots ==
 
@@ -88,21 +116,33 @@ An optional Pro add-on is a separate premium product that is not included in thi
 2. Video management screen.
 3. Video categories.
 4. Video upload interface.
-5. Watch page and HTML5 video player.
+5. Watch page and JS unbranded player video player.
+6. CidCellar Captions & Chapters
+7. Player appearance
+
+== Third-party libraries ==
+
+VidCellar Lite bundles [hls.js](https://github.com/video-dev/hls.js) 1.7.3 (`assets/vendor/hls/hls.light.min.js`), licensed under the Apache License 2.0 (`assets/vendor/hls/LICENSE.txt`). The human-readable source is available at https://github.com/video-dev/hls.js/tree/v1.7.3. It is loaded only when a visitor presses play on a browser without native HLS support.
 
 == Upgrade Notice ==
 
-= 1.1.13 =
-Categories can now be renamed with the new Edit button.
+= 2.3.0 =
+Login and membership gating moved to VidCellar Pro. Update VidCellar Pro to 2.6 at the same time. Without Pro, videos that were members-only become free to watch.
 
-= 1.1.12 =
-The Delete button now shows on every category, including the last one.
+= 2.2.1 =
+Fixes a crash during updates on sites where the Videos or Watch page had been deleted.
 
-= 1.1.11 =
-Categories can now be deleted from VidCellar > Categories.
+= 2.2.0 =
+Adds content protection: encrypted HLS, signed links, anti-hotlinking, watermark and membership gating. nginx users: add the rule from VidCellar → Content Protection → Server rules. Run "Encrypt all existing HLS videos" for your library. Update VidCellar Pro at the same time.
 
-= 1.1.10 =
-Fixes a fatal error on every page load after updating when the Videos or Watch page was missing.
+= 2.0.0 =
+New white-label player with chapters, multi-language subtitles and audio, searchable transcripts, quality/speed menus, theater mode and a sticky mini-player. Configure it under VidCellar → Player and VidCellar → Captions & Chapters. Update VidCellar Pro to 2.0 at the same time.
+
+= 1.2.1 =
+Adds hooks needed by VidCellar Pro 1.2 cloud storage offload. Safe to update.
+
+= 1.2.0 =
+Adds adaptive bitrate (HLS) streaming and a lightweight click-to-load player. Existing videos keep playing as MP4; use "Build adaptive (HLS)" on the Videos screen to convert them.
 
 = 1.1.9 =
 Fixes video uploads (every chunk was rejected), a fatal error on the Videos page, and category names turning into slugs.
@@ -130,20 +170,65 @@ WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScr
 
 == Changelog ==
 
-= 1.1.13 =
-* Added: an Edit button on VidCellar > Categories to rename a category. Its videos keep the category under the new name.
+= 2.3.0 =
+* Lite is now a free library and player only: every video is free to watch. Login, role and membership gating (who-can-watch rules on videos and categories, the site default, the paywall card settings and the membership-plugin integrations) moved to VidCellar Pro 2.6, next to pay-per-view.
+* Removed: VidCellar → Content Protection → "Access & paywall" tab, and the "Who can watch" fields on videos and categories.
+* For add-ons: new `vidcellar_viewer_decision` filter (may this viewer watch?), `vidcellar_paywall` filter for the locked card, `vidcellar_video_is_protected` filter for watermarking, and admin hooks `vidcellar_video_form_rows`, `vidcellar_video_saved`, `vidcellar_video_row_badges`, `vidcellar_category_columns`, `vidcellar_category_column`, `vidcellar_category_form_fields`, `vidcellar_category_saved`, `vidcellar_category_renamed`, `vidcellar_category_deleted`.
+* Existing rules and settings are kept in the database; VidCellar Pro 2.6 picks them up automatically.
+* Fix: saving a video in the editor no longer resets its price to 0 (which made VidCellar Pro paid videos free).
 
-= 1.1.12 =
-* The Delete button now shows on every category, including the last one. Deleting the last category leaves its videos uncategorized, and the Add Video form asks you to add a category first.
-* "General" is only created on a fresh install, so a deleted General category no longer comes back.
+= 2.2.1 =
+* Fix: updating could crash the site ("Call to a member function get_page_permastruct() on null") when the Videos or Watch page had been deleted. The upgrade routine now recreates missing pages on init, after WordPress has loaded its permalink settings.
 
-= 1.1.11 =
-* Added: delete a category from VidCellar > Categories. Its videos move to General, or to the first remaining category. The last category cannot be deleted.
-* The Categories table now shows how many videos are in each category.
+= 2.2.0 =
+* New: VidCellar → Content Protection. AES-128 HLS encryption (new uploads are encrypted before publishing; "Encrypt HLS" converts existing videos in the background without interrupting viewers), signed short-lived stream links with background refresh, Origin/Referer and CORS enforcement, optional network binding, and an "encrypted stream only" mode that refuses the downloadable MP4.
+* New: REST endpoints — POST /vidcellar/v1/stream/session (access check, signed URLs, watermark identity), GET /vidcellar/v1/hls/key/{id}/{rendition} (key exchange) and GET /vidcellar/v1/stream/validate (fragment validation for nginx auth_request).
+* New: generated nginx and Apache rules (Content Protection → Server rules), optional X-Accel-Redirect / X-Sendfile / LiteSpeed delivery and clean /vcstream/ URLs. The plugin checks whether the private media folder is reachable over HTTP.
+* New: dynamic canvas watermark (email, username, IP, live time, session ID) with random position and opacity, tamper detection, Picture-in-Picture disabled and a full-window player on iPhone so the watermark is never bypassed.
+* New: who-can-watch rules per video, per category and site-wide — WordPress roles, WooCommerce Memberships, MemberPress, Restrict Content Pro, Paid Memberships Pro. Locked videos show a customizable paywall card over the player frame; if access ends mid-session the card replaces the playing video.
+* New: viewer-session log (Content Protection → Viewer sessions) to trace a leaked recording.
+* New: categories can be renamed (their videos and access rule move with them) and deleted (videos are moved to another category).
+* New: trailers open in an accessible pop-up player; closing it stops the trailer.
+* Fixed: "HLS: encoding 480p 0%" stayed at 0%. The Videos screen now shows a live progress bar with percentage, encoded time, speed and time left, updated every few seconds without reloading, and keeps the jobs moving even when WP-Cron is idle. Durations are now read from WebM/MKV stream tags too (browser recordings often have no container duration), and progress falls back to counting written segments.
+* Changed: the private media folder's .htaccess now covers Apache 2.2 and 2.4.
 
-= 1.1.10 =
-* Fixed a fatal error ("Call to a member function get_page_permastruct() on null") on every request after an update when the Videos or Watch page was missing: the upgrade created pages on plugins_loaded, before WordPress sets up permalinks. Pages are now created on init.
-* The upgrade reuses an existing published page that holds [vidcellar_browse] or [vidcellar_video] instead of adding a duplicate.
+= 2.1.0 =
+* Performance: all HLS renditions are now encoded in ONE FFmpeg pass (the source is decoded once and split), instead of one process per rendition with a background-job wait between each. Option to go back to one-at-a-time on low-memory servers.
+* Performance: libx264 uses -preset veryfast (or superfast), single-pass capped CRF (-crf 23 with -maxrate/-bufsize, never 2-pass) and -threads 0 to use every CPU core.
+* Performance: optional hardware encoding — NVIDIA NVENC, Intel Quick Sync, VAAPI and Apple VideoToolbox are auto-detected with a real test encode; a failed GPU job is retried on the CPU automatically.
+* Performance: the MP4 fallback no longer blocks a PHP/WP-Cron request. It runs detached, and sources that are already H.264/AAC at a streaming bitrate are remuxed in seconds instead of re-encoded.
+* New: 4K (2160p) rendition. Only renditions equal to or smaller than the source are encoded; admins choose which resolutions to build and the encoding speed/quality/hardware options under VidCellar → Settings.
+
+= 2.0.0 =
+* New: white-label HTML5 player built in dependency-free JavaScript (assets/js/player/src, bundled to assets/js/vidcellar-player.js). Native browser controls, remote-playback and download chrome are suppressed.
+* New: VidCellar → Player settings page — primary/accent/control-bar/menu colours, bar opacity, corner radius, logo watermark (position, size, opacity, link), visible-control toggles, speed presets and default speed, keyboard shortcuts, caption size, transcript layout, and mini-player options. Live preview.
+* New: VidCellar → Captions & Chapters — per-video WebVTT subtitles in several languages (default track, subtitles or SDH captions), alternate audio files with an "original soundtrack" name, and chapters from a WebVTT file, a timestamp list or the video description.
+* New: chapter markers on the timeline (click to jump), chapter title in the hover tooltip and next to the time, chapter menu.
+* New: settings menu with Chapters, Subtitles/CC, Audio, Playback speed (0.25×–2×) and Quality (Auto + each HLS rendition via hls.js; Safari keeps OS-managed Auto).
+* New: audio language switching — HLS alternate audio (hls.js and native audioTracks) or synced audio files.
+* New: protected audio languages. Saving an audio language moves the file out of the Media Library into private storage (vidcellar-private/videos/audio/) and removes the attachment, so there is no public link. Viewers get expiring, HMAC-signed links (?vc_audio=…) that are access-checked on every request (filter vidcellar_audio_access; VidCellar Pro limits them to buyers). The player refreshes a link that expires mid-session. Removing or replacing a language deletes its file; deleting a video deletes its audio folder.
+* Note for nginx hosts: like your videos, the private folder relies on .htaccess on Apache. On nginx add a rule denying /wp-content/uploads/vidcellar-private/ (file names are also randomised).
+* New: searchable transcript built from the subtitles: highlights the current line, follows playback inside the panel, click a line to jump (also before the player is started), accent-insensitive search with match navigation, follows the selected subtitle language.
+* New: sticky mini-player using IntersectionObserver (same video element, no re-buffering), corner/size/offset settings, play/pause, back-to-video and close buttons, full-width bar or off on small screens.
+* New: Picture-in-Picture and theater (full-width) mode; one player plays at a time.
+* New: shortcode attributes sticky="yes|no" and transcript="yes|no|open"; matching block options.
+* New: filters vidcellar_player_config and vidcellar_player_tracks; JS API window.VidCellarPlayer and vidcellar:ready / vidcellar:theater / vidcellar:dock events.
+* Changed: trailers use the same custom player (MP4 only, no docking).
+* Changed: frontend.js now only handles ratings and pre-2.0 server-rendered players; the facade/HLS code moved into the player bundle (same lazy-loading behaviour: one poster image until the first click).
+* Database: adds a player_tracks column to the videos table (added automatically on update).
+
+= 1.2.1 =
+* Developer hooks for storage add-ons (used by VidCellar Pro 1.2 cloud offload): `vidcellar_hls_segment_url`, `vidcellar_ensure_local_source`, `vidcellar_abr_purged`, `vidcellar_video_deleted`, `vidcellar_admin_video_status`. No behaviour change on their own.
+
+= 1.2.0 =
+* New: Adaptive bitrate streaming (HLS). Uploads are encoded into a 1080p/720p/480p/360p ladder (never upscaled; portrait videos handled) with aligned keyframes and fMP4 segments. Renditions are encoded one at a time as detached FFmpeg jobs, so PHP time and memory limits do not apply; stalled or killed jobs are detected and retried, and the master playlist is published only when encoding finishes.
+* New: Signed, expiring segment URLs for HLS playback from protected storage, with range support.
+* New: Facade player. The Watch page, trailer, block and shortcode render a poster and play button only; the video element and hls.js are created on click. Posters below the fold load via IntersectionObserver, and the first player's poster is prioritised for LCP.
+* New: "VidCellar Video" block and `[vidcellar_player]` shortcode.
+* New: Adaptive streaming settings (renditions, auto-build, cloud transcoding webhook) and HLS status/progress on the Videos screen.
+* New: Developer hooks: `vidcellar_abr_dispatch`, `vidcellar_hls_access`, `vidcellar_remote_manifest_url`, `vidcellar_hls_token_ttl`, `vidcellar_abr_ladder_definitions`, `vidcellar_abr_max_concurrent_jobs`, `vidcellar_abr_ready`.
+* Improved: Front-end script loads deferred; catalog thumbnails lazy-load with reserved dimensions.
+* Deleting a video now also removes its generated HLS renditions (the original upload is still kept).
 
 = 1.1.9 =
 * Fixed resumable uploads rejecting every raw chunk with "No valid upload chunk was received." (an operator-precedence bug in the upload error check).

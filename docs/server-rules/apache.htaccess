@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------------------
+# VidCellar content protection — Apache 2.4 (.htaccess in the WordPress root,
+# ABOVE the "# BEGIN WordPress" block). Example for https://example.com in /var/www/html — use the copy generated for YOUR site under VidCellar → Content Protection → Server rules.
+# ---------------------------------------------------------------------------
+# BEGIN VidCellar
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteBase /
+
+# 1) Private media (originals, MP4s, HLS segments, keys material) is never
+#    served directly — only through the token-checked VidCellar endpoints.
+RewriteRule ^wp-content/uploads/vidcellar-private/ - [F,L,NC]
+
+# 2) Anti-hotlinking at the edge: refuse stream requests whose Referer is a
+#    foreign site. (Empty Referers pass through to PHP, which applies the
+#    "Allow requests without a referrer" setting.)
+RewriteCond %{HTTP_REFERER} !^$
+RewriteCond %{HTTP_REFERER} !^https?://((www\.)?example\.com)(:[0-9]+)?/ [NC]
+RewriteRule ^vcstream/ - [F,L]
+
+# 3) Clean stream URLs go straight to WordPress' front controller
+#    (REQUEST_URI is preserved; VidCellar answers on init, before themes).
+RewriteRule ^vcstream/ index.php [L,QSA]
+</IfModule>
+
+# Stream responses must never be compressed (it breaks byte ranges).
+<IfModule mod_deflate.c>
+  SetEnvIfNoCase Request_URI "/vcstream/" no-gzip dont-vary
+</IfModule>
+# END VidCellar
+
+# ---------------------------------------------------------------------------
+# Optional: accelerated delivery with mod_xsendfile ("Accelerated delivery:
+# Apache X-Sendfile" in the plugin). These two directives are only allowed
+# in the server / <VirtualHost> configuration, not in .htaccess:
+#
+#   XSendFile On
+#   XSendFilePath /var/www/html/wp-content/uploads/vidcellar-private/videos
+# ---------------------------------------------------------------------------

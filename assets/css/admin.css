@@ -1,0 +1,56 @@
+/* VidCellar admin: live progress bars, category manager, protection screens. GPLv2 or later. */
+
+.vc-status-cell { min-width: 220px; }
+.vc-progress {
+	position: relative;
+	height: 8px;
+	margin: 6px 0 4px;
+	max-width: 280px;
+	border-radius: 999px;
+	background: #dcdcde;
+	overflow: hidden;
+}
+.vc-progress__fill {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: #2271b1;
+	transition: width .6s ease;
+}
+.vc-progress--indeterminate .vc-progress__fill {
+	width: 100% !important;
+	background: repeating-linear-gradient(-45deg, #2271b1 0 10px, #72aee6 10px 20px);
+	background-size: 28px 28px;
+	animation: vc-progress-stripes 1s linear infinite;
+}
+@keyframes vc-progress-stripes { to { background-position: 28px 0; } }
+@media (prefers-reduced-motion: reduce) {
+	.vc-progress__fill { transition: none; }
+	.vc-progress--indeterminate .vc-progress__fill { animation: none; }
+}
+.vc-progress-meta { display: block; color: #646970; line-height: 1.5; }
+.vc-status-cell.is-updating { opacity: .85; }
+
+/* Categories */
+.vc-cat-table { max-width: 980px; }
+.vc-cat-table td, .vc-cat-table th { vertical-align: middle; }
+.vc-cat-table .vc-cat-actions { white-space: nowrap; }
+.vc-cat-edit-row td { background: #f6f7f7; }
+.vc-cat-edit-row form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.vc-cat-edit-row form > label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.vc-cat-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #f0f0f1; color: #3c434a; font-size: 12px; }
+.vc-cat-badge--lock { background: #fcf0e3; color: #8a4b00; }
+
+/* Content protection */
+.vc-sec-card { max-width: 980px; background: #fff; border: 1px solid #dcdcde; padding: 20px 24px; margin-top: 20px; }
+.vc-sec-card h2 { margin-top: 0; }
+.vc-sec-card pre { background: #1d2327; color: #f0f0f1; padding: 14px; overflow: auto; max-height: 420px; font-size: 12px; line-height: 1.5; border-radius: 4px; }
+.vc-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 16px; }
+.vc-sec-ok { color: #157347; }
+.vc-sec-warn { color: #996800; }
+.vc-sec-bad { color: #b32d2e; }
+.vc-access-box { border: 1px solid #dcdcde; background: #fbfbfc; padding: 10px 12px; border-radius: 4px; max-width: 760px; }
+.vc-access-box .vc-access-mode { display: block; margin: 3px 0; }
+.vc-access-box .vc-sec-grid label { display: block; }
+.vc-access-box .vc-access-sub { margin: 8px 0 0 22px; }
+.vc-access-box select[multiple] { min-width: 260px; min-height: 90px; }

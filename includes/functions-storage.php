@@ -59,3 +59,38 @@ function vidcellar_upload_tmp_dir(): string
     $upload_dir = wp_upload_dir();
     return trailingslashit($upload_dir['basedir']) . 'vidcellar-private/tmp';
 }
+
+/**
+ * Root folder for adaptive-bitrate (HLS) output. It sits inside the private
+ * videos folder, so it inherits the same "deny direct access" rule: every
+ * playlist and segment is served through VidCellar_HLS_Stream.
+ *
+ * Layout: hls/{video_id}/master.m3u8
+ *         hls/{video_id}/{label}/index.m3u8, init.mp4, seg_00001.m4s …
+ */
+function vidcellar_hls_dir(): string
+{
+    return trailingslashit(vidcellar_storage_dir()) . 'hls';
+}
+
+function vidcellar_hls_video_dir(int $videoId): string
+{
+    return trailingslashit(vidcellar_hls_dir()) . absint($videoId);
+}
+
+/**
+ * Private folder for alternate audio languages (2.0). Inside the protected
+ * videos folder, so it is covered by the same "deny direct access" rule;
+ * every file is served by VidCellar_Audio_Stream after a token + access check.
+ *
+ * Layout: audio/{video_id}/{lang}-{random}.mp3
+ */
+function vidcellar_audio_dir(): string
+{
+    return trailingslashit(vidcellar_storage_dir()) . 'audio';
+}
+
+function vidcellar_audio_video_dir(int $videoId): string
+{
+    return trailingslashit(vidcellar_audio_dir()) . absint($videoId);
+}

@@ -12,6 +12,7 @@ class VidCellar_Activator {
         self::create_tables();
         self::create_storage_dirs();
         self::create_pages();
+        self::ensure_abr_options();
         update_option( 'vidcellar_db_version', VIDCELLAR_VERSION );
         flush_rewrite_rules();
     }
@@ -21,22 +22,21 @@ class VidCellar_Activator {
         if ( version_compare( $v, VIDCELLAR_VERSION, '<' ) ) {
             self::create_tables();
             self::create_storage_dirs();
-            update_option( 'vidcellar_db_version', VIDCELLAR_VERSION );
-            // This runs on plugins_loaded, before $wp_rewrite exists, and
-            // wp_insert_post() needs it to build the page permalink.
+            // This runs on plugins_loaded, before WordPress sets up $wp_rewrite.
+            // wp_insert_post() builds a permalink, which fatals without it, so a
+            // missing Videos / Watch page is recreated on init instead.
             if ( did_action( 'init' ) ) {
                 self::create_pages();
             } else {
-                add_action( 'init', [ __CLASS__, 'create_missing_pages' ], 20 );
+                add_action( 'init', [ __CLASS__, 'create_pages' ], 20 );
             }
+            self::ensure_abr_options();
+            update_option( 'vidcellar_db_version', VIDCELLAR_VERSION );
         }
     }
 
-    public static function create_missing_pages(): void {
-        self::create_pages();
-    }
-
     public static function deactivate(): void {
+        wp_clear_scheduled_hook( 'vidcellar_sessions_cleanup' );
         flush_rewrite_rules();
     }
 
@@ -50,8 +50,10 @@ class VidCellar_Activator {
     private static function create_tables(): void {
         global $wpdb;
 
-        $videos  = $wpdb->prefix . 'vidcellar_videos';
-        $reviews = $wpdb->prefix . 'vidcellar_reviews';
+        $videos     = $wpdb->prefix . 'vidcellar_videos';
+        $reviews    = $wpdb->prefix . 'vidcellar_reviews';
+        $renditions = $wpdb->prefix . 'vidcellar_renditions';
+        $sessions   = $wpdb->prefix . 'vidcellar_stream_sessions';
         $charset = $wpdb->get_charset_collate();
 
         self::ensure_table(
@@ -104,6 +106,57 @@ class VidCellar_Activator {
             ) $charset;"
         );
 
+        // 1.2.0: one row per adaptive-bitrate rendition (e.g. 1080p / 720p /
+        // 480p / 360p). `playlist` is a path relative to the private storage
+        // dir for local FFmpeg output, or an absolute https URL when a cloud
+        // provider produced the rendition. Peak/average bandwidth are measured
+        // from the real segments after encoding, not guessed from the target.
+        self::ensure_table(
+            $renditions,
+            "CREATE TABLE `$renditions` (
+                `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `video_id` BIGINT UNSIGNED NOT NULL,
+                `protocol` VARCHAR(10) NOT NULL DEFAULT 'hls',
+                `label` VARCHAR(20) NOT NULL,
+                `width` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                `height` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                `target_kbps` INT UNSIGNED NOT NULL DEFAULT 0,
+                `bandwidth` INT UNSIGNED NOT NULL DEFAULT 0,
+                `avg_bandwidth` INT UNSIGNED NOT NULL DEFAULT 0,
+                `codecs` VARCHAR(100) NOT NULL DEFAULT '',
+                `playlist` VARCHAR(500) NOT NULL DEFAULT '',
+                `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
+                `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                `pid` INT UNSIGNED NOT NULL DEFAULT 0,
+                `error` TEXT NULL,
+                `started_at` DATETIME NULL DEFAULT NULL,
+                `finished_at` DATETIME NULL DEFAULT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `video_label` (`video_id`,`protocol`,`label`),
+                KEY `status` (`status`)
+            ) $charset;"
+        );
+
+        // 2.2.0: forensic playback-session log. The short code is printed in
+        // the dynamic watermark, so a leaked recording can be traced to the
+        // account, IP address and time it was watched.
+        self::ensure_table(
+            $sessions,
+            "CREATE TABLE `$sessions` (
+                `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `code` VARCHAR(12) NOT NULL,
+                `video_id` BIGINT UNSIGNED NOT NULL,
+                `user_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                `ip` VARCHAR(45) NOT NULL DEFAULT '',
+                `user_agent` VARCHAR(255) NOT NULL DEFAULT '',
+                `created_at` DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                KEY `code` (`code`),
+                KEY `video_user` (`video_id`,`user_id`),
+                KEY `created_at` (`created_at`)
+            ) $charset;"
+        );
+
         // Add only missing columns. Never CHANGE an existing id column.
         $video_columns = [
             'creator_id' => "BIGINT UNSIGNED NOT NULL DEFAULT 0",
@@ -127,6 +180,19 @@ class VidCellar_Activator {
             'rating' => "DECIMAL(3,2) NOT NULL DEFAULT 0",
             'num_reviews' => "INT UNSIGNED NOT NULL DEFAULT 0",
             'created_at' => "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            // 1.2.0 adaptive bitrate streaming.
+            'abr_status' => "VARCHAR(30) NOT NULL DEFAULT 'not_started'",
+            'abr_provider' => "VARCHAR(30) NOT NULL DEFAULT 'local'",
+            'abr_manifest' => "VARCHAR(500) NOT NULL DEFAULT ''",
+            'abr_error' => "TEXT NULL",
+            'abr_updated_at' => "DATETIME NULL DEFAULT NULL",
+            // 2.0.0 player: subtitles, audio languages and chapters (JSON).
+            'player_tracks' => "LONGTEXT NULL",
+            // 2.2.0 content protection: AES-128 key seed (hex, never sent to
+            // browsers) and encryption flag. (Per-video access rules belong to
+            // VidCellar Pro since Lite 2.3, which adds its own column.)
+            'hls_key' => "VARCHAR(64) NOT NULL DEFAULT ''",
+            'hls_encrypted' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
         ];
         foreach ( $video_columns as $column => $definition ) {
             self::ensure_column( $videos, $column, $definition );
@@ -152,6 +218,26 @@ class VidCellar_Activator {
         self::ensure_index( $reviews, 'reviewer_key', 'KEY `reviewer_key` (`video_id`,`reviewer_key`)' );
         self::backfill_reviewer_keys( $reviews );
         // Do not attempt to recreate the primary key or alter an existing id.
+    }
+
+    /**
+     * Seed adaptive-bitrate options without overwriting admin choices.
+     */
+    private static function ensure_abr_options(): void {
+        // 2.0.0: player appearance defaults (never overwrites saved choices).
+        if ( class_exists( 'VidCellar_Player_Settings' ) ) {
+            add_option( VidCellar_Player_Settings::OPTION, VidCellar_Player_Settings::defaults() );
+        }
+        add_option( 'vidcellar_abr_enabled', '1', '', false );
+        add_option( 'vidcellar_abr_ladder', [ '1080p', '720p', '480p', '360p' ], '', false );
+        if ( '' === (string) get_option( 'vidcellar_abr_webhook_secret', '' ) ) {
+            update_option( 'vidcellar_abr_webhook_secret', wp_generate_password( 48, false, false ), false );
+        }
+        // 2.2.0 content protection defaults and the stream-signing secret.
+        if ( class_exists( 'VidCellar_Security' ) ) {
+            add_option( VidCellar_Security::OPTION, VidCellar_Security::defaults() );
+            VidCellar_Security::secret();
+        }
     }
 
     private static function ensure_table( string $table, string $create_sql ): void {
@@ -211,41 +297,28 @@ class VidCellar_Activator {
     }
 
     private static function create_storage_dirs(): void {
-        foreach ( [ vidcellar_storage_dir(), vidcellar_thumbnail_dir(), vidcellar_upload_tmp_dir() ] as $dir ) {
+        foreach ( [ vidcellar_storage_dir(), vidcellar_hls_dir(), vidcellar_audio_dir(), vidcellar_thumbnail_dir(), vidcellar_upload_tmp_dir() ] as $dir ) {
             if ( ! is_dir( $dir ) ) {
                 wp_mkdir_p( $dir );
             }
         }
-        $ht = trailingslashit( dirname( vidcellar_storage_dir() ) ) . '.htaccess';
-        if ( ! file_exists( $ht ) ) {
-            file_put_contents( $ht, "Require all denied\n" );
-        }
+        // Deny direct access to private media (Apache 2.2/2.4, LiteSpeed).
+        // nginx needs the rule from VidCellar → Content Protection.
+        VidCellar_Server_Rules::write_private_htaccess();
         $idx = trailingslashit( dirname( vidcellar_storage_dir() ) ) . 'index.php';
         if ( ! file_exists( $idx ) ) {
             file_put_contents( $idx, "<?php\n// Silence is golden.\n" );
         }
     }
 
-    private static function create_pages(): void {
+    /** Public so it can run as an init callback during an upgrade. */
+    public static function create_pages(): void {
         foreach ( [
             'vidcellar_browse_page_id' => [ 'title' => 'Videos', 'shortcode' => '[vidcellar_browse]' ],
             'vidcellar_watch_page_id'  => [ 'title' => 'Watch', 'shortcode' => '[vidcellar_video]' ],
         ] as $option => $def ) {
             $id = (int) get_option( $option, 0 );
             if ( $id && get_post( $id ) ) {
-                continue;
-            }
-            // Reuse a published page that already holds the shortcode instead of adding a duplicate.
-            global $wpdb;
-            $existing = (int) $wpdb->get_var( $wpdb->prepare(
-                "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'page' AND post_status = 'publish' AND post_content LIKE %s ORDER BY ID ASC LIMIT 1",
-                '%' . $wpdb->esc_like( $def['shortcode'] ) . '%'
-            ) );
-            if ( $existing ) {
-                update_option( $option, $existing );
-                continue;
-            }
-            if ( empty( $GLOBALS['wp_rewrite'] ) ) {
                 continue;
             }
             $page = wp_insert_post( [

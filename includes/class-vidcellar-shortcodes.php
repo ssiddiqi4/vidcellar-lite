@@ -127,7 +127,7 @@ public static function render_browse($showCategoryTabs = false): string
                 <?php foreach ($result['videos'] as $v): ?>
                     <a class="vc-card" href="<?php echo  esc_url(vidcellar_video_url((int) $v['id'])) ?>">
                         <?php if ($v['thumbnail']): ?>
-                            <img src="<?php echo  esc_url(vidcellar_thumbnail_url($v['thumbnail'])) ?>" alt="<?php echo  esc_attr($v['title']) ?>">
+                            <img src="<?php echo  esc_url(vidcellar_thumbnail_url($v['thumbnail'])) ?>" alt="<?php echo  esc_attr($v['title']) ?>" width="640" height="360" loading="lazy" decoding="async">
                         <?php endif; ?>
                         <div class="vc-card-title"><?php echo  esc_html($v['title']) ?></div>
                         <?php if (!empty($v['category'])): ?><div class="vc-card-category"><?php echo  esc_html(vidcellar_video_category_label($v['category'])) ?></div><?php endif; ?>
@@ -168,22 +168,19 @@ public static function render_browse($showCategoryTabs = false): string
             <h1><?php echo  esc_html( $video['title'] ) ?></h1>
             <p><?php echo  nl2br( esc_html( $video['description'] ) ) ?></p>
             <?php if ( $trailer_url ) : ?>
-                <p><strong>Trailer</strong></p>
-                <video class="vc-video-element" preload="metadata" controls playsinline poster="<?php echo  esc_url( vidcellar_thumbnail_url( $video['thumbnail'] ) ) ?>"><source src="<?php echo  esc_url( $trailer_url ) ?>"></video>
+                <?php echo VidCellar_Player::render_trailer( $video, $trailer_url ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every attribute is escaped inside VidCellar_Player. ?>
             <?php endif; ?>
+            <?php $access = VidCellar_Security::viewer_decision( $video ); ?>
             <section class="vc-full-video-section">
                 <h2>Full Video</h2>
-                <div class="vc-owned">✓ Free video — watch now</div>
-                <div class="vc-player" data-video-id="<?php echo  (int) $video_id ?>" data-advertisements="[]" data-ad-interval="0">
-                    <video class="vc-video-element" preload="auto" playsinline controlsList="nodownload" poster="<?php echo  esc_url( vidcellar_thumbnail_url( $video['thumbnail'] ) ) ?>"><source src="<?php echo  esc_url( vidcellar_stream_url( $video_id ) ) ?>"></video>
-                    <div class="vc-player-loading" aria-hidden="true"><span class="vc-spinner"></span></div>
-                    <button type="button" class="vc-center-play" aria-label="Play video"><span class="vc-icon vc-icon-play" aria-hidden="true">▶</span></button>
-                    <div class="vc-player-error" role="alert" hidden>Unable to play this video. Please refresh the page and try again.</div>
-                    <div class="vc-controls" aria-label="Video controls">
-                        <div class="vc-progress-wrap"><div class="vc-buffered" aria-hidden="true"></div><input class="vc-progress" type="range" min="0" max="1000" value="0" step="1" aria-label="Video progress"></div>
-                        <div class="vc-controls-row"><button type="button" class="vc-control vc-play" aria-label="Play"><span class="vc-control-icon" aria-hidden="true">▶</span></button><div class="vc-volume-group"><button type="button" class="vc-control vc-volume" aria-label="Mute"><span class="vc-control-icon" aria-hidden="true">🔊</span></button><input class="vc-volume-slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume"></div><span class="vc-time"><span class="vc-current-time">0:00</span> / <span class="vc-duration">0:00</span></span><span class="vc-spacer"></span><button type="button" class="vc-control vc-settings" aria-label="Player settings" aria-expanded="false"><span class="vc-control-icon" aria-hidden="true">⚙</span></button><button type="button" class="vc-control vc-fullscreen" aria-label="Fullscreen"><span class="vc-control-icon" aria-hidden="true">⛶</span></button></div>
-                    </div>
-                </div>
+                <?php if ( $access['allowed'] ) : ?>
+                    <div class="vc-owned">✓ Free video — watch now</div>
+                <?php endif; ?>
+                <?php
+                // 1.2.0: lightweight facade (poster + play button). The <video>
+                // element and hls.js are only created after the visitor clicks.
+                echo VidCellar_Player::render( $video, [ 'loading' => 'eager' ] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every attribute is escaped inside VidCellar_Player.
+                ?>
                 <div class="vc-video-stats-row">
                     <section class="vc-video-rating" data-video-id="<?php echo  (int) $video_id ?>" data-guest-token="<?php echo  esc_attr( $guest_token ) ?>">
                         <div class="vc-rating-summary"><?php echo wp_kses_post( vidcellar_rating_stars( (float) $video['rating'] ) ); ?><span class="vc-rating-number"><?php echo  esc_html( number_format( (float) $video['rating'], 1 ) ) ?>/5</span><span class="vc-rating-count"><?php echo esc_html( (string) (int) $video['num_reviews'] ); ?> rating<?php echo  1 === (int) $video['num_reviews'] ? '' : 's' ?></span></div>
