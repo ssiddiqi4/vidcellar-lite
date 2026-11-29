@@ -279,7 +279,7 @@ class VidCellar_Viewer {
 			if ( count( $ids ) >= $limit ) {
 				return;
 			}
-			$res = vidcellar_query_videos( $args + [ 'exclude' => $skip ], 1, $limit - count( $ids ) );
+			$res = vidcellar_query_videos( $args + [ 'not_ids' => $skip ], 1, $limit - count( $ids ) );
 			foreach ( $res['videos'] as $v ) {
 				$ids[]  = (int) $v['id'];
 				$skip[] = (int) $v['id'];

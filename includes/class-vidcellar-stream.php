@@ -220,7 +220,7 @@ class VidCellar_Stream
         $remaining = $length;
         $chunkSize = 512 * 1024;
         while ($remaining > 0 && ! feof($fh)) {
-            $chunk = fread($fh, min($chunkSize, $remaining));
+            $chunk = fread($fh, min($chunkSize, $remaining)); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Range-streaming a protected media file in small chunks; WP_Filesystem cannot stream byte ranges.
             if (false === $chunk || '' === $chunk) {
                 break;
             }

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: VidCellar Lite
  * Description: Free WordPress video library with a white-label HTML5 player: adaptive streaming with AES-128 encryption, signed short-lived links, anti-hotlinking, dynamic watermarks, chapters, multi-language subtitles and audio, searchable transcripts and a sticky mini-player.
- * Version: 2.5.0
+ * Version: 2.5.1
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: Suhaib Siddiqi
@@ -13,7 +13,7 @@
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'VIDCELLAR_VERSION', '2.5.0' );
+define( 'VIDCELLAR_VERSION', '2.5.1' );
 define( 'VIDCELLAR_PLUGIN_FILE', __FILE__ );
 define( 'VIDCELLAR_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VIDCELLAR_PLUGIN_URL', plugin_dir_url( __FILE__ ) );

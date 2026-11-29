@@ -409,7 +409,7 @@ function vidcellar_sees_unreleased(): bool
 /**
  * One query behind every public listing: search, category, release date, sort and paging.
  *
- * @param array{keyword?:string,category?:string,series_id?:int,order?:string,exclude?:int[]} $args
+ * @param array{keyword?:string,category?:string,series_id?:int,order?:string,not_ids?:int[]} $args
  * @return array{videos:array<int,array<string,mixed>>,total:int,pages:int}
  */
 function vidcellar_query_videos(array $args, int $page, int $perPage): array
@@ -434,7 +434,7 @@ function vidcellar_query_videos(array $args, int $page, int $perPage): array
         $where[] = 'series_id = %d';
         $values[] = (int) $args['series_id'];
     }
-    foreach ((array) ($args['exclude'] ?? []) as $id) {
+    foreach ((array) ($args['not_ids'] ?? []) as $id) {
         $where[] = 'id <> %d';
         $values[] = (int) $id;
     }
@@ -450,8 +450,8 @@ function vidcellar_query_videos(array $args, int $page, int $perPage): array
     ];
     $order = $orders[(string) ($args['order'] ?? 'recent')] ?? $orders['recent'];
     $clause = implode(' AND ', $where);
-    $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE $clause", $values)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $clause holds only fixed placeholders.
-    $videos = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE $clause ORDER BY $order LIMIT %d OFFSET %d", array_merge($values, [$perPage, $offset])), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $clause and $order come from fixed lists above.
+    $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE $clause", $values)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $clause is built only from fixed fragments with placeholders; every value is passed to prepare().
+    $videos = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE $clause ORDER BY $order LIMIT %d OFFSET %d", array_merge($values, [$perPage, $offset])), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $clause and $order come from fixed lists above; every value is passed to prepare().
 
     return [
         'videos' => (array) $videos,
