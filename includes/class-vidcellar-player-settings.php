@@ -52,7 +52,18 @@ class VidCellar_Player_Settings
     // ------------------------------------------------------------------
 
     /**
-     * Control buttons that can be toggled, in bar order.
+     * Keys of the control buttons that can be toggled, in bar order. No translated text, so it is safe to use
+     * before translations may be loaded (for example while defaults are saved on plugins_loaded).
+     *
+     * @return string[]
+     */
+    public static function control_keys(): array
+    {
+        return [ 'play', 'progress', 'time', 'volume', 'chapters', 'speed', 'quality', 'captions', 'audio', 'transcript', 'pip', 'theater', 'fullscreen' ];
+    }
+
+    /**
+     * Control buttons that can be toggled, in bar order. Translated: call this on init or later (admin screens).
      *
      * @return array<string,string> key => admin label
      */
@@ -93,7 +104,7 @@ class VidCellar_Player_Settings
             'logo_opacity'        => 80,
             'logo_link'           => '',
             // Controls.
-            'controls'            => array_fill_keys( array_keys( self::control_labels() ), 1 ),
+            'controls'            => array_fill_keys( self::control_keys(), 1 ),
             'speeds'              => self::SPEEDS,
             'default_speed'       => '1',
             'keyboard'            => 1,
@@ -193,7 +204,7 @@ class VidCellar_Player_Settings
 
         $controls_in = isset( $in['controls'] ) && is_array( $in['controls'] ) ? $in['controls'] : null;
         $out['controls'] = [];
-        foreach ( array_keys( self::control_labels() ) as $key ) {
+        foreach ( self::control_keys() as $key ) {
             if ( null === $controls_in ) {
                 $out['controls'][ $key ] = $from_form ? 0 : 1;
             } elseif ( $from_form ) {

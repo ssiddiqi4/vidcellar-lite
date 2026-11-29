@@ -5,7 +5,7 @@ Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.3.7
+Stable tag: 2.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,9 @@ Removes the duplicate VidCellar admin submenu so Videos is the first item.
 WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScript, and reviews table schema compatibility.
 
 == Changelog ==
+
+= 2.3.8 =
+* Fixed: WordPress 6.7 or newer logged "Translation loading for the vidcellar-lite domain was triggered too early" (seen in Query Monitor). Saving the default player settings translated the control labels before WordPress was ready for translations. The defaults now use the control keys only; the translated labels load when the settings screen is drawn.
 
 = 2.3.7 =
 * New: a "More from Sidcraft" card on the dashboard with links to the author's other free plugins on WordPress.org and to Canvasly Web Studio. It is plain text and links; nothing is fetched or sent.
