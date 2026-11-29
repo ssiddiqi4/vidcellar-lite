@@ -200,6 +200,8 @@ class VidCellar_Activator {
             'season_no' => "SMALLINT UNSIGNED NOT NULL DEFAULT 0",
             'episode_no' => "SMALLINT UNSIGNED NOT NULL DEFAULT 0",
             'notified_at' => "DATETIME NULL DEFAULT NULL",
+            // 2.5.0 unlisted videos: playable by link, left out of the library, search, sitemap and related videos.
+            'unlisted' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
         ];
         foreach ( $video_columns as $column => $definition ) {
             self::ensure_column( $videos, $column, $definition );

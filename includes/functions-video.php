@@ -440,6 +440,8 @@ function vidcellar_query_videos(array $args, int $page, int $perPage): array
     }
     if (!vidcellar_sees_unreleased()) {
         $where[] = '(release_at IS NULL OR release_at <= UTC_TIMESTAMP())';
+        // Unlisted videos stay out of every public listing (they are still reachable by their link).
+        $where[] = 'unlisted = 0';
     }
     $orders = [
         'views'   => 'views DESC, created_at DESC, id DESC',

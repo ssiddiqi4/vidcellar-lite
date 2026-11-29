@@ -551,7 +551,8 @@ class VidCellar_Viewer {
 		}
 		echo '</select> ' . esc_html__( 'Season', 'vidcellar-lite' ) . ' <input type="number" name="vc_season_no" min="0" max="999" class="small-text" value="' . esc_attr( (string) (int) ( $v['season_no'] ?? 0 ) ) . '"> ' . esc_html__( 'Episode', 'vidcellar-lite' ) . ' <input type="number" name="vc_episode_no" min="0" max="9999" class="small-text" value="' . esc_attr( (string) (int) ( $v['episode_no'] ?? 0 ) ) . '"> <a href="' . esc_url( admin_url( 'admin.php?page=vidcellar-series' ) ) . '">' . esc_html__( 'Manage series', 'vidcellar-lite' ) . '</a></td></tr>';
 		if ( ! $v || empty( $v['notified_at'] ) ) {
-			echo '<tr><th>' . esc_html__( 'Email subscribers', 'vidcellar-lite' ) . '</th><td><label><input type="checkbox" name="vc_notify" value="1" checked> ' . esc_html__( 'Tell subscribers about this video when it is released', 'vidcellar-lite' ) . '</label></td></tr>';
+			echo '<tr><th>' . esc_html__( 'Unlisted', 'vidcellar-lite' ) . '</th><td><input type="hidden" name="vc_unlisted_present" value="1"><label><input type="checkbox" name="vc_unlisted" value="1"' . checked( ! empty( $v['unlisted'] ), true, false ) . '> ' . esc_html__( 'Leave out of the library, search and related videos (people with the link can still watch)', 'vidcellar-lite' ) . '</label></td></tr>';
+		echo '<tr><th>' . esc_html__( 'Email subscribers', 'vidcellar-lite' ) . '</th><td><label><input type="checkbox" name="vc_notify" value="1" checked> ' . esc_html__( 'Tell subscribers about this video when it is released', 'vidcellar-lite' ) . '</label></td></tr>';
 		} else {
 			echo '<tr><th>' . esc_html__( 'Email subscribers', 'vidcellar-lite' ) . '</th><td><span class="description">' . esc_html__( 'Already handled (sent or skipped).', 'vidcellar-lite' ) . '</span></td></tr>';
 		}
@@ -575,6 +576,12 @@ class VidCellar_Viewer {
 			$data['series_id']  = self::series( $sid ) ? $sid : 0;
 			$data['season_no']  = isset( $_POST['vc_season_no'] ) ? min( 999, absint( wp_unslash( $_POST['vc_season_no'] ) ) ) : 0;
 			$data['episode_no'] = isset( $_POST['vc_episode_no'] ) ? min( 9999, absint( wp_unslash( $_POST['vc_episode_no'] ) ) ) : 0;
+		}
+		if ( isset( $_POST['vc_unlisted_present'] ) ) {
+			$data['unlisted'] = empty( $_POST['vc_unlisted'] ) ? 0 : 1;
+			if ( ! empty( $data['unlisted'] ) ) {
+				$data['notified_at'] = gmdate( 'Y-m-d H:i:s' ); // Unlisted videos are not announced.
+			}
 		}
 		$form_has_notify = isset( $_POST['vc_series_id'] ); // The rows are posted together.
 		if ( $form_has_notify && empty( $_POST['vc_notify'] ) ) {

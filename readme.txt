@@ -5,7 +5,7 @@ Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.4.1
+Stable tag: 2.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,9 @@ Removes the duplicate VidCellar admin submenu so Videos is the first item.
 WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScript, and reviews table schema compatibility.
 
 == Changelog ==
+
+= 2.5.0 =
+* New: unlisted videos. Tick "Unlisted" on a video to leave it out of the library, search, "most watched", related videos, the sitemap and the new-video emails; people with its link can still watch it. New column unlisted on the videos table. (VidCellar Pro uses this for event tickets, bundles and gift passes.)
 
 = 2.4.1 =
 * New hooks for add-ons: `vidcellar_session_gate` (refuse a playback session or its renewal with a message the player shows) and `vidcellar_session_issued`. VidCellar Pro 2.17 uses them for stream and device limits.
