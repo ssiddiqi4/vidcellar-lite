@@ -383,6 +383,7 @@ class VidCellar_Admin {
             <?php self::render_pricing_table(); ?>
             <?php self::render_lite_vs_pro_table(); ?>
             <?php do_action( 'vidcellar_lite_dashboard' ); ?>
+            <?php VidCellar_Other_Plugins::render( 'vidcellar-lite' ); ?>
         </div>
         <?php
     }

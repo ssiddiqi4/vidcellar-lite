@@ -5,7 +5,7 @@ Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.3.0
+Stable tag: 2.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,6 +125,9 @@ An [optional Pro](https://canvasly.pro/vidcellar) add-on is a separate premium p
 VidCellar Lite bundles [hls.js](https://github.com/video-dev/hls.js) 1.7.3 (`assets/vendor/hls/hls.light.min.js`), licensed under the Apache License 2.0 (`assets/vendor/hls/LICENSE.txt`). The human-readable source is available at https://github.com/video-dev/hls.js/tree/v1.7.3. It is loaded only when a visitor presses play on a browser without native HLS support.
 
 == Upgrade Notice ==
+
+= 2.3.1 =
+* New: a "More from Sidcraft" card on the dashboard with links to the author's other free plugins on WordPress.org and to Canvasly Web Studio. It is plain text and links; nothing is fetched or sent.
 
 = 2.3.0 =
 Login and membership gating moved to VidCellar Pro. Update VidCellar Pro to 2.6 at the same time. Without Pro, videos that were members-only become free to watch.
