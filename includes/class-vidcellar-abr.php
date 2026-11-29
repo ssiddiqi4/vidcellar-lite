@@ -184,7 +184,7 @@ class VidCellar_ABR
      */
     public static function schedule(int $videoId, bool $force = false): string
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video || empty($video['video_filename'])) {
             return 'error';
         }
@@ -308,7 +308,7 @@ class VidCellar_ABR
 
     private static function step(int $videoId): void
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video) {
             self::purge($videoId, false);
             return;
@@ -975,7 +975,7 @@ class VidCellar_ABR
         global $wpdb;
         $wpdb->delete(self::table(), ['video_id' => $videoId]);
         self::delete_dir(vidcellar_hls_video_dir($videoId));
-        if ($resetVideo && vidcellar_get_video($videoId)) {
+        if ($resetVideo && vidcellar_get_video($videoId, false)) {
             $wpdb->update(vidcellar_videos_table(), ['abr_manifest' => '', 'abr_provider' => 'local'], ['id' => $videoId]);
             self::set_video_state($videoId, 'not_started', '');
         }
@@ -1180,7 +1180,7 @@ class VidCellar_ABR
             return new WP_Error('vc_bad_json', 'Invalid JSON body.', ['status' => 400]);
         }
         $videoId = absint($body['video_id'] ?? 0);
-        if (! $videoId || ! vidcellar_get_video($videoId)) {
+        if (! $videoId || ! vidcellar_get_video($videoId, false)) {
             return new WP_Error('vc_not_found', 'Unknown video.', ['status' => 404]);
         }
         $status = sanitize_key((string) ($body['status'] ?? ''));

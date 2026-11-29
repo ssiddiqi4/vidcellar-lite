@@ -292,10 +292,16 @@ class VidCellar_Security
      * Safari / iOS play HLS natively and cannot swap a token inside URLs they
      * already hold, so their playlists get a lifetime that covers the film
      * (1.5× duration + 10 min, at least the normal TTL, at most 6 h).
+     * The progressive MP4 link has the same problem (the browser re-requests
+     * byte ranges from the URL it was given), so it uses this lifetime too.
+     * Unknown duration: assume a feature-length video (3 h).
      */
     public static function native_ttl(array $video): int
     {
         $duration = (int) ($video['duration_seconds'] ?? 0);
+        if ($duration <= 0) {
+            $duration = 3 * HOUR_IN_SECONDS;
+        }
         $ttl = max(self::ttl((int) $video['id']), (int) round($duration * 1.5) + 600);
         return (int) min(6 * HOUR_IN_SECONDS, (int) apply_filters('vidcellar_native_stream_token_ttl', $ttl, $video));
     }
@@ -496,7 +502,7 @@ class VidCellar_Security
         if (! $allowed) {
             return false;
         }
-        $video = is_array($video) ? $video : vidcellar_get_video((int) $videoId);
+        $video = is_array($video) ? $video : vidcellar_get_video((int) $videoId, false);
         if (! $video) {
             return false;
         }
@@ -664,33 +670,44 @@ class VidCellar_Security
         return (string) apply_filters('vidcellar_clean_stream_base', 'vcstream');
     }
 
-    public static function master_url(int $videoId, string $token): string
+    /**
+     * Build a signed HLS master URL.
+     *
+     * $forceClean lets the player retry the same protected stream through the
+     * clean endpoint when an intermediary mishandles the query-string media
+     * route. It never changes the token or relaxes access checks.
+     */
+    public static function master_url(int $videoId, string $token, ?bool $forceClean = null): string
     {
-        if (self::get('clean_urls')) {
+        $clean = null === $forceClean ? (bool) self::get('clean_urls') : $forceClean;
+        if ($clean) {
             return add_query_arg(self::PARAM, rawurlencode($token), home_url('/' . self::clean_base() . '/' . $videoId . '/master.m3u8'));
         }
         return add_query_arg(['vc_hls' => $videoId, self::PARAM => rawurlencode($token)], home_url('/'));
     }
 
-    public static function rendition_url(int $videoId, string $label, string $token): string
+    public static function rendition_url(int $videoId, string $label, string $token, ?bool $forceClean = null): string
     {
-        if (self::get('clean_urls')) {
+        $clean = null === $forceClean ? (bool) self::get('clean_urls') : $forceClean;
+        if ($clean) {
             return add_query_arg(self::PARAM, rawurlencode($token), home_url('/' . self::clean_base() . '/' . $videoId . '/' . $label . '/index.m3u8'));
         }
         return add_query_arg(['vc_hls' => $videoId, 'vc_r' => $label, self::PARAM => rawurlencode($token)], home_url('/'));
     }
 
-    public static function segment_url(int $videoId, string $label, string $file, string $token): string
+    public static function segment_url(int $videoId, string $label, string $file, string $token, ?bool $forceClean = null): string
     {
-        if (self::get('clean_urls')) {
+        $clean = null === $forceClean ? (bool) self::get('clean_urls') : $forceClean;
+        if ($clean) {
             return add_query_arg(self::PARAM, rawurlencode($token), home_url('/' . self::clean_base() . '/' . $videoId . '/' . $label . '/' . $file));
         }
         return add_query_arg(['vc_hls' => $videoId, 'vc_r' => $label, 'vc_f' => $file, self::PARAM => rawurlencode($token)], home_url('/'));
     }
 
-    public static function key_url(int $videoId, string $label, string $token): string
+    public static function key_url(int $videoId, string $label, string $token, ?bool $forceClean = null): string
     {
-        if (self::get('clean_urls')) {
+        $clean = null === $forceClean ? (bool) self::get('clean_urls') : $forceClean;
+        if ($clean) {
             return add_query_arg(self::PARAM, rawurlencode($token), home_url('/' . self::clean_base() . '/key/' . $videoId . '/' . $label));
         }
         return add_query_arg(self::PARAM, rawurlencode($token), rest_url(self::NS . '/hls/key/' . $videoId . '/' . $label));
@@ -760,7 +777,7 @@ class VidCellar_Security
         }
 
         $videoId = absint($request->get_param('video_id'));
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video) {
             return new WP_Error('vc_not_found', 'Video not found.', ['status' => 404]);
         }
@@ -780,24 +797,36 @@ class VidCellar_Security
         $refresh = (bool) $request->get_param('refresh');
         $userId = get_current_user_id();
         $ttl = $native ? self::native_ttl($video) : self::ttl($videoId);
+        // <video src="…mp4"> keeps re-requesting byte ranges (seeks, resumed
+        // downloads) from the URL it was given and cannot pick up a refreshed
+        // token, so a 10-minute link made playback stall with 403s.
+        $mp4Ttl = self::native_ttl($video);
 
         // Never let a link outlive a rental / complimentary window (Pro).
         $accessEnds = (int) apply_filters('vidcellar_access_expires', 0, $videoId, $video, $userId);
         if ($accessEnds > 0) {
             $ttl = max(30, min($ttl, $accessEnds - time()));
+            $mp4Ttl = max(30, min($mp4Ttl, $accessEnds - time()));
         }
         $tok = self::issue_token($videoId, $userId, $ttl);
+        $mp4Tok = $mp4Ttl === $ttl ? $tok : self::issue_token($videoId, $userId, $mp4Ttl);
 
         $hls = '';
+        $hlsFallback = '';
         $isLocalHls = 'ready' === ($video['abr_status'] ?? '') && 'local' === ($video['abr_provider'] ?? 'local') && ! empty($video['abr_manifest']);
         if ($isLocalHls) {
             $hls = self::master_url($videoId, $tok['token']);
+            // Cloud proxies sometimes treat a protected root-query request as
+            // HTML while allowing the identical signed clean media path. Keep
+            // this private retry URL separate from the configured primary
+            // route; the client only uses it after HLS fails to start.
+            $hlsFallback = self::master_url($videoId, $tok['token'], true);
         } elseif ('ready' === ($video['abr_status'] ?? '')) {
             $hls = vidcellar_hls_url($video); // Cloud provider: its own signed URL.
         }
         $mp4 = '';
         if (! self::mp4_blocked($video) && ! empty($video['video_filename'])) {
-            $mp4 = self::mp4_url($videoId, $tok['token']);
+            $mp4 = self::mp4_url($videoId, $mp4Tok['token']);
         }
 
         $code = '';
@@ -816,6 +845,7 @@ class VidCellar_Security
             // Refresh at half-life (never more often than every 20 s).
             'refreshIn' => max(20, (int) floor($ttl / 2)),
             'hls'       => esc_url_raw($hls),
+            'hlsFallback' => esc_url_raw($hlsFallback),
             'mp4'       => esc_url_raw($mp4),
             'encrypted' => class_exists('VidCellar_HLS_Crypto') && VidCellar_HLS_Crypto::is_encrypted($video),
             'session'   => $code,
@@ -862,7 +892,7 @@ class VidCellar_Security
         if (is_wp_error($origin)) {
             self::deny($origin);
         }
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video || ! preg_match('/^\d{3,4}p$/', $label)) {
             self::deny(new WP_Error('vc_not_found', 'Unknown stream.', ['status' => 404]));
         }

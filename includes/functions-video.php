@@ -53,6 +53,13 @@ if ( ! function_exists( 'vidcellar_video_categories' ) ) {
     function vidcellar_video_categories(): array {
         global $wpdb;
 
+        // Card labels and filters call this once per video on a page: scan the
+        // table once per request. Reset by vidcellar_flush_video_categories().
+        $cached = vidcellar_video_categories_cache();
+        if ( null !== $cached ) {
+            return $cached;
+        }
+
         $saved = get_option( 'vidcellar_video_categories', [] );
         if ( ! is_array( $saved ) ) {
             $saved = [];
@@ -84,9 +91,35 @@ if ( ! function_exists( 'vidcellar_video_categories' ) ) {
         $categories = array_values( $categories );
         update_option( 'vidcellar_video_categories', $categories, false );
 
-        return $categories;
+        return vidcellar_video_categories_cache( $categories );
     }
 }
+
+/**
+ * Request copy of vidcellar_video_categories().
+ *
+ * @param array|null $set   List to store.
+ * @param bool       $reset Forget the stored list.
+ * @return array|null
+ */
+function vidcellar_video_categories_cache( ?array $set = null, bool $reset = false ): ?array {
+    static $categories = null;
+    if ( $reset ) {
+        $categories = null;
+    } elseif ( null !== $set ) {
+        $categories = $set;
+    }
+    return $categories;
+}
+
+/** Forget the request copy of the category list (videos or categories changed). */
+function vidcellar_flush_video_categories(): void {
+    vidcellar_video_categories_cache( null, true );
+}
+foreach ( [ 'add_option_vidcellar_video_categories', 'update_option_vidcellar_video_categories', 'delete_option_vidcellar_video_categories' ] as $vidcellar_categories_hook ) {
+    add_action( $vidcellar_categories_hook, 'vidcellar_flush_video_categories' );
+}
+unset( $vidcellar_categories_hook );
 
 if ( ! function_exists( 'vidcellar_video_category_label' ) ) {
     /**
@@ -217,6 +250,7 @@ if ( ! function_exists( 'vidcellar_rename_video_category' ) ) {
         $moved = 0;
         if ( $new_slug !== $old_slug ) {
             $moved = (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET category = %s WHERE category = %s', vidcellar_videos_table(), $new_slug, $old_slug ) );
+            vidcellar_flush_video_categories();
             /** A category slug changed (add-ons move per-category settings). */
             do_action( 'vidcellar_category_renamed', $old_slug, $new_slug );
         }
@@ -267,6 +301,7 @@ if ( ! function_exists( 'vidcellar_delete_video_category' ) ) {
 
         global $wpdb;
         $moved = (int) $wpdb->query( $wpdb->prepare( 'UPDATE %i SET category = %s WHERE category = %s', vidcellar_videos_table(), $target, $slug ) );
+        vidcellar_flush_video_categories();
         /** A category was deleted (add-ons drop per-category settings). */
         do_action( 'vidcellar_category_deleted', $slug );
         $remaining = array_values( array_filter( $categories, static function ( $name ) use ( $slug ) {
@@ -487,12 +522,18 @@ function vidcellar_list_most_watched_videos(string $keyword, int $page, int $per
     ];
 }
 
-function vidcellar_get_video(int $id): ?array
+/**
+ * One video row. `reviews` (every review, newest first) is added unless
+ * $with_reviews is false; the plugin's own callers never read it, so they skip
+ * that query (it ran on every player, purchase and stream check).
+ */
+function vidcellar_get_video(int $id, bool $with_reviews = true): ?array
 {
     global $wpdb;
     $table = vidcellar_videos_table();
     $video = $wpdb->get_row($wpdb->prepare( "SELECT * FROM %i WHERE id = %d", $table, $id ), ARRAY_A);
     if (!$video) return null;
+    if (!$with_reviews) return $video;
 
     $reviewsTable = vidcellar_reviews_table();
     $video['reviews'] = $wpdb->get_results(
@@ -507,6 +548,7 @@ function vidcellar_create_video(array $data): int
 {
     global $wpdb;
     $inserted = $wpdb->insert(vidcellar_videos_table(), $data);
+    vidcellar_flush_video_categories();
     if ($inserted === false) {
         return 0; // caller must check for this — insert_id is unreliable/stale after a failed insert
     }
@@ -517,6 +559,9 @@ function vidcellar_update_video(int $id, array $data): void
 {
     global $wpdb;
     $wpdb->update(vidcellar_videos_table(), $data, ['id' => $id]);
+    if (array_key_exists('category', $data)) {
+        vidcellar_flush_video_categories();
+    }
 }
 
 function vidcellar_delete_video(int $id): void
@@ -533,6 +578,7 @@ function vidcellar_delete_video(int $id): void
         VidCellar_ABR::purge($id, false);
     }
     $wpdb->delete(vidcellar_videos_table(), ['id' => $id]);
+    vidcellar_flush_video_categories();
 }
 
 function vidcellar_creator_videos(int $creatorId): array

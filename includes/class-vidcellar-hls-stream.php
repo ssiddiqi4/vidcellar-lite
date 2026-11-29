@@ -87,7 +87,7 @@ class VidCellar_HLS_Stream
         }
 
         if ('' === $label) {
-            self::serve_master($videoId, $req['tk']);
+            self::serve_master($videoId, $req['tk'], ! empty($req['clean']));
         }
 
         // Legacy child URLs (signed-links off): vc_e/vc_t.
@@ -104,7 +104,7 @@ class VidCellar_HLS_Stream
         $dir = trailingslashit(vidcellar_hls_video_dir($videoId)) . $label;
 
         if ('' === $file) {
-            self::serve_rendition($videoId, $label, $dir, $req);
+            self::serve_rendition($videoId, $label, $dir, $req, ! empty($req['clean']));
         }
         if (! preg_match('/^(init\.mp4|seg_\d{5}\.m4s)$/', $file)) {
             self::fail(404, 'Unknown segment');
@@ -119,13 +119,13 @@ class VidCellar_HLS_Stream
     /**
      * Recognise an HLS request in either URL form.
      *
-     * @return array{type:string,video:int,label:string,file:string,tk:string,e:int,t:string}|null
+     * @return array{type:string,video:int,label:string,file:string,tk:string,e:int,t:string,clean:bool}|null
      */
     private static function parse_request(): ?array
     {
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- Signed-token media endpoint; no state change.
         $tk = isset($_GET[VidCellar_Security::PARAM]) ? preg_replace('/[^A-Za-z0-9._-]/', '', sanitize_text_field(wp_unslash($_GET[VidCellar_Security::PARAM]))) : '';
-        $base = ['tk' => (string) $tk, 'e' => 0, 't' => '', 'label' => '', 'file' => ''];
+        $base = ['tk' => (string) $tk, 'e' => 0, 't' => '', 'label' => '', 'file' => '', 'clean' => false];
 
         if (isset($_GET['vc_hls'])) {
             return array_merge($base, [
@@ -151,23 +151,23 @@ class VidCellar_HLS_Stream
         }
         $q = '#^/' . preg_quote($clean, '#') . '/';
         if (preg_match($q . 'key/(\d+)/(\d{3,4}p)/?$#', $path, $m)) {
-            return array_merge($base, ['type' => 'key', 'video' => (int) $m[1], 'label' => $m[2]]);
+            return array_merge($base, ['type' => 'key', 'video' => (int) $m[1], 'label' => $m[2], 'clean' => true]);
         }
         if (preg_match($q . '(\d+)/master\.m3u8$#', $path, $m)) {
-            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1]]);
+            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1], 'clean' => true]);
         }
         if (preg_match($q . '(\d+)/(\d{3,4}p)/index\.m3u8$#', $path, $m)) {
-            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1], 'label' => $m[2]]);
+            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1], 'label' => $m[2], 'clean' => true]);
         }
         if (preg_match($q . '(\d+)/(\d{3,4}p)/(init\.mp4|seg_\d{5}\.m4s)$#', $path, $m)) {
-            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1], 'label' => $m[2], 'file' => $m[3]]);
+            return array_merge($base, ['type' => 'media', 'video' => (int) $m[1], 'label' => $m[2], 'file' => $m[3], 'clean' => true]);
         }
         return null;
     }
 
-    private static function serve_master(int $videoId, string $tk): void
+    private static function serve_master(int $videoId, string $tk, bool $clean): void
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video || 'ready' !== ($video['abr_status'] ?? '') || 'local' !== ($video['abr_provider'] ?? 'local')) {
             self::fail(404, 'Adaptive stream not available');
         }
@@ -193,6 +193,10 @@ class VidCellar_HLS_Stream
             $legacy = ['vc_e' => $expires, 'vc_t' => self::token($videoId, $expires)];
         }
 
+        // Preserve the route form selected by the primary URL. This matters
+        // when the client is retrying through /vcstream/ after a proxy stalls
+        // the root-query media route.
+        $useClean = $clean && '' !== $tk;
         $lines = preg_split('/\r?\n/', (string) file_get_contents($real));
         foreach ($lines as $i => $line) {
             if ('' === $line || '#' === $line[0]) {
@@ -201,7 +205,7 @@ class VidCellar_HLS_Stream
             // "720p/index.m3u8" → signed rendition URL.
             $label = preg_replace('/[^0-9p]/', '', (string) strtok($line, '/'));
             $lines[$i] = '' !== $tk
-                ? VidCellar_Security::rendition_url($videoId, $label, $tk)
+                ? VidCellar_Security::rendition_url($videoId, $label, $tk, $useClean)
                 : add_query_arg(array_merge(['vc_hls' => $videoId, 'vc_r' => $label], $legacy), home_url('/'));
         }
 
@@ -210,7 +214,7 @@ class VidCellar_HLS_Stream
         self::send_playlist(implode("\n", $lines), 'private, no-store');
     }
 
-    private static function serve_rendition(int $videoId, string $label, string $dir, array $req): void
+    private static function serve_rendition(int $videoId, string $label, string $dir, array $req, bool $clean): void
     {
         $playlist = $dir . '/index.m3u8';
         if (! is_file($playlist)) {
@@ -218,9 +222,10 @@ class VidCellar_HLS_Stream
         }
         $tk = $req['tk'];
         $expires = '' !== $tk ? (int) explode('.', $tk)[1] : (int) $req['e'];
-        $build = static function (string $file) use ($videoId, $label, $tk, $req, $expires): string {
+        $useClean = $clean && '' !== $tk;
+        $build = static function (string $file) use ($videoId, $label, $tk, $req, $expires, $useClean): string {
             $local = '' !== $tk
-                ? VidCellar_Security::segment_url($videoId, $label, $file, $tk)
+                ? VidCellar_Security::segment_url($videoId, $label, $file, $tk, $useClean)
                 : add_query_arg(['vc_hls' => $videoId, 'vc_r' => $label, 'vc_f' => $file, 'vc_e' => $req['e'], 'vc_t' => $req['t']], home_url('/'));
             return self::segment_url($local, $videoId, $label, $file, $expires);
         };
@@ -238,7 +243,7 @@ class VidCellar_HLS_Stream
                     // Keys are only ever issued against a signed token.
                     self::fail(403, 'This stream requires a signed link.');
                 }
-                $keyUrl = VidCellar_Security::key_url($videoId, $label, $tk);
+                $keyUrl = VidCellar_Security::key_url($videoId, $label, $tk, $useClean);
                 $lines[$i] = preg_replace('/URI="[^"]*"/', 'URI="' . $keyUrl . '"', $line);
                 continue;
             }

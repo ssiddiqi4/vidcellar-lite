@@ -146,20 +146,20 @@ add_filter( 'vidcellar_remote_manifest_url', fn( $url, $video ) => my_bunny_sign
 ```
 
 * No `<video>` element, so there are no metadata or byte-range requests.
-* No hls.js (385 KB) download.
+* No video element, playlist, or media-segment request.
 * The controls sit in a `<template>`, which is inert: it is not rendered, laid out or scripted.
 
 ### 2.2 JavaScript flow (`assets/js/frontend.js`, no dependencies, deferred)
 
-1. **IntersectionObserver** (`rootMargin: 300px`): just before a player scrolls into view, it swaps `data-src` into the poster `src`. If the browser will need hls.js, it adds `<link rel=prefetch>` at idle time, which is low priority and never competes with page resources.
-2. **Intent** (`pointerenter`, `focusin`, `touchstart`): hls.js starts executing, so the click feels instant.
+1. **IntersectionObserver** (`rootMargin: 300px`): just before a player scrolls into view, it swaps `data-src` into the poster `src`. If the browser will need hls.js, it starts loading the local player engine in the background. It still does not create a video element or request a playlist or media segment.
+2. **Intent** (`pointerenter`, `focusin`, `touchstart`): ensures the HLS-engine warm-up has started, so the click feels instant.
 3. **Click or Enter:** the script creates the `<video>`, clones the template, and attaches the best source:
    * native HLS (Safari, iOS, iPadOS): `video.src = master`, with zero extra JS;
    * otherwise MSE **and** H.264 support (checked with `isTypeSupported`, because some Chromium builds lack H.264): hls.js with `capLevelToPlayerSize`;
    * otherwise: progressive MP4.
 
-   The poster facade stays on top until `loadeddata` or `playing`, so there is no black flash. Focus moves to the Play/Pause control.
-4. **Recovery:** non-fatal hls.js errors are retried by hls.js itself. Network errors are retried 3× with backoff. A 403 triggers a token refresh. Media errors get `recoverMediaError()` twice. An incompatible-codec error, a failure before the manifest loads, or the 15 s watchdog falls back to MP4 at the same `currentTime`.
+   The poster facade is replaced by the player immediately after a click, so a slow source never traps the viewer on a loading spinner. The player retains the poster until its first frame; focus moves to the Play/Pause control.
+4. **Recovery:** non-fatal hls.js errors are retried by hls.js itself. A protected local stream also has a same-token `/vcstream/` retry URL: if the site-root query route stalls or fails, the player switches to that clean route before considering MP4. This retains the same access checks and never exposes an encrypted-HLS video's MP4. A 403 refreshes the token, media errors get `recoverMediaError()` twice, and an unrecoverable failure falls back to MP4 at the same `currentTime` when a progressive source is permitted.
 
 ### 2.3 Core Web Vitals
 

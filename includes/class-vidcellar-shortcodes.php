@@ -12,7 +12,7 @@ public static function render_browse($showCategoryTabs = false): string
     {
         // As a shortcode callback this receives the attributes array (or ''), never a bool.
         $showCategoryTabs = true === $showCategoryTabs;
-        vidcellar_enqueue_frontend_assets();
+        vidcellar_enqueue_frontend_assets( false );
         $keyword = isset( $_GET['vc_q'] ) ? sanitize_text_field( wp_unslash( $_GET['vc_q'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         $category = isset( $_GET['vc_category'] ) ? sanitize_text_field( wp_unslash( $_GET['vc_category'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         $page = isset( $_GET['vc_pg'] ) ? max( 1, absint( wp_unslash( $_GET['vc_pg'] ) ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -157,7 +157,7 @@ public static function render_browse($showCategoryTabs = false): string
         vidcellar_enqueue_frontend_assets();
         $video_id = isset( $_GET['vc_id'] ) ? absint( wp_unslash( $_GET['vc_id'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         if ( ! $video_id ) { return self::render_browse( true ); }
-        $video = vidcellar_get_video( $video_id );
+        $video = vidcellar_get_video( $video_id , false);
         if ( ! $video ) { return self::render_browse( true ); }
         $guest_token = wp_generate_password( 48, false, false );
         $current_rating = vidcellar_get_current_rating( $video_id, is_user_logged_in() ? get_current_user_id() : 0, is_user_logged_in() ? '' : $guest_token );

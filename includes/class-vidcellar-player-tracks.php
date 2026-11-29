@@ -77,7 +77,7 @@ class VidCellar_Player_Tracks
     }
 
     /**
-     * Stored data for a video row (array from vidcellar_get_video()).
+     * Stored data for a video row (array from vidcellar_get_video(, false)).
      */
     public static function get( array $video ): array
     {
@@ -425,7 +425,7 @@ class VidCellar_Player_Tracks
         }
         $video_id = isset( $_POST['video_id'] ) ? absint( $_POST['video_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified on the next line.
         check_admin_referer( 'vidcellar_save_tracks_' . $video_id );
-        $video = $video_id ? vidcellar_get_video( $video_id ) : null;
+        $video = $video_id ? vidcellar_get_video( $video_id , false) : null;
         if ( ! $video ) {
             wp_die( esc_html__( 'Video not found.', 'vidcellar-lite' ), 404 );
         }
@@ -532,7 +532,7 @@ class VidCellar_Player_Tracks
         }
         $video_id = isset( $_GET['video_id'] ) ? absint( $_GET['video_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen selection.
         $videos = vidcellar_list_videos( '', '', 1, 500 )['videos'];
-        $video = $video_id ? vidcellar_get_video( $video_id ) : null;
+        $video = $video_id ? vidcellar_get_video( $video_id , false) : null;
         ?>
         <div class="wrap vcp-admin">
             <h1><?php esc_html_e( 'Captions & Chapters', 'vidcellar-lite' ); ?></h1>

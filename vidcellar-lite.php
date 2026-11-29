@@ -2,7 +2,7 @@
 /**
  * Plugin Name: VidCellar Lite
  * Description: Free WordPress video library with a white-label HTML5 player: adaptive streaming with AES-128 encryption, signed short-lived links, anti-hotlinking, dynamic watermarks, chapters, multi-language subtitles and audio, searchable transcripts and a sticky mini-player.
- * Version: 2.3.1
+ * Version: 2.3.7
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: Suhaib Siddiqi
@@ -13,7 +13,7 @@
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'VIDCELLAR_VERSION', '2.3.1' );
+define( 'VIDCELLAR_VERSION', '2.3.7' );
 define( 'VIDCELLAR_PLUGIN_FILE', __FILE__ );
 define( 'VIDCELLAR_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VIDCELLAR_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -207,29 +207,31 @@ function vidcellar_enqueue_player_assets(): void {
 
 /**
  * Enqueue public CSS/JS only on pages that render the plugin's shortcodes or block.
+ *
+ * @param bool $with_player Also enqueue the video player (not needed by the library grid).
  */
-function vidcellar_enqueue_frontend_assets(): void {
+function vidcellar_enqueue_frontend_assets( bool $with_player = true ): void {
     static $enqueued = false;
-    if ( $enqueued ) {
-        return;
+    if ( ! $enqueued ) {
+        $enqueued = true;
+        vidcellar_register_frontend_assets();
+        wp_enqueue_style( 'vidcellar' );
+        wp_enqueue_script( 'vidcellar' );
+        wp_localize_script(
+            'vidcellar',
+            'vidCellar',
+            [
+                'restUrl'          => esc_url_raw( rest_url( 'vidcellar/v1' ) ),
+                'nonce'            => wp_create_nonce( 'wp_rest' ),
+                'isLoggedIn'       => is_user_logged_in(),
+                'currentUserEmail' => is_user_logged_in() ? sanitize_email( wp_get_current_user()->user_email ) : '',
+                'loginUrl'         => wp_login_url( (string) get_permalink() ),
+            ]
+        );
     }
-    $enqueued = true;
-
-    vidcellar_register_frontend_assets();
-    wp_enqueue_style( 'vidcellar' );
-    wp_enqueue_script( 'vidcellar' );
-    wp_localize_script(
-        'vidcellar',
-        'vidCellar',
-        [
-            'restUrl'          => esc_url_raw( rest_url( 'vidcellar/v1' ) ),
-            'nonce'            => wp_create_nonce( 'wp_rest' ),
-            'isLoggedIn'       => is_user_logged_in(),
-            'currentUserEmail' => is_user_logged_in() ? sanitize_email( wp_get_current_user()->user_email ) : '',
-            'loginUrl'         => wp_login_url( (string) get_permalink() ),
-        ]
-    );
-    vidcellar_enqueue_player_assets();
+    if ( $with_player ) {
+        vidcellar_enqueue_player_assets();
+    }
 }
 
 add_action(
@@ -244,13 +246,13 @@ add_action(
         }
         // Enqueue in <head> whenever the page uses VidCellar so the player's
         // CSS (aspect-ratio box, facade) is present before first paint.
-        if (
-            has_shortcode( $post->post_content, 'vidcellar_browse' )
-            || has_shortcode( $post->post_content, 'vidcellar_video' )
+        // The library grid ([vidcellar_browse] alone) shows thumbnail cards
+        // only, so it skips the player's 37 KB stylesheet and 78 KB script.
+        $player = has_shortcode( $post->post_content, 'vidcellar_video' )
             || has_shortcode( $post->post_content, 'vidcellar_player' )
-            || has_block( 'vidcellar/video', $post )
-        ) {
-            vidcellar_enqueue_frontend_assets();
+            || has_block( 'vidcellar/video', $post );
+        if ( $player || has_shortcode( $post->post_content, 'vidcellar_browse' ) ) {
+            vidcellar_enqueue_frontend_assets( $player );
         }
     }
 );

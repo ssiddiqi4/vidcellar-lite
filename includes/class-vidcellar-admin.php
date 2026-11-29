@@ -968,7 +968,7 @@ class VidCellar_Admin {
                 check_admin_referer('vidcellar_edit_video_' . $videoId);
                 if ($videoId < 1) return ['type' => 'error', 'message' => 'Invalid video.'];
     
-                $existing = vidcellar_get_video($videoId);
+                $existing = vidcellar_get_video($videoId, false);
                 if (!$existing) return ['type' => 'error', 'message' => 'Video not found.'];
     
                 $title = trim( sanitize_text_field( (string) self::post_value('title') ) );
@@ -1063,7 +1063,7 @@ class VidCellar_Admin {
                 check_admin_referer('vidcellar_optimize_video_' . $videoId);
                 if ($videoId < 1) return ['type' => 'error', 'message' => 'Invalid video.'];
                 VidCellar_Transcoder::run_now($videoId);
-                $updated = vidcellar_get_video($videoId);
+                $updated = vidcellar_get_video($videoId, false);
                 if (!empty($updated['streaming_filename']) && ($updated['streaming_status'] ?? '') === 'optimized') {
                     return ['type' => 'success', 'message' => 'Video optimized for smooth web streaming. Future playback will use the optimized copy.', 'video_id' => $videoId];
                 }
@@ -1078,7 +1078,7 @@ class VidCellar_Admin {
                 check_admin_referer('vidcellar_build_hls_' . $videoId);
                 if ($videoId < 1) return ['type' => 'error', 'message' => 'Invalid video.'];
                 $status = VidCellar_ABR::schedule($videoId, true);
-                $updated = vidcellar_get_video($videoId);
+                $updated = vidcellar_get_video($videoId, false);
                 if (in_array($status, ['queued', 'remote_processing'], true)) {
                     return ['type' => 'success', 'message' => 'Adaptive (HLS) encoding queued. It runs in the background; until it is ready, viewers get the MP4 version.', 'video_id' => $videoId];
                 }
@@ -1238,7 +1238,7 @@ class VidCellar_Admin {
         $ids = isset($_POST['ids']) ? array_slice(array_filter(array_map('absint', (array) wp_unslash($_POST['ids']))), 0, 50) : [];
         $out = [];
         foreach ($ids as $id) {
-            $video = vidcellar_get_video($id);
+            $video = vidcellar_get_video($id, false);
             if (! $video) {
                 continue;
             }
@@ -1253,7 +1253,7 @@ class VidCellar_Admin {
                 if (VidCellar_HLS_Crypto::in_progress($id) && 'ready' === (string) $video['abr_status']) {
                     VidCellar_HLS_Crypto::tick($id, 3.0); // short slice; the cron job does the rest
                 }
-                $video = vidcellar_get_video($id);
+                $video = vidcellar_get_video($id, false);
             }
             $sum = VidCellar_ABR::summary($video);
             $active = in_array((string) ($video['streaming_status'] ?? ''), ['queued', 'processing'], true)

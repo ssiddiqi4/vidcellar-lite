@@ -3,9 +3,9 @@ Contributors: ssiddiqi4
 Donate link: https://paypal.me/SSiddiqi275
 Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.3.1
+Stable tag: 2.3.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,7 +36,7 @@ Features include:
 * Ratings and view counts.
 * Background video optimization when FFmpeg is available on the server.
 * Adaptive bitrate streaming (HLS): each upload is encoded into 1080p/720p/480p/360p renditions in the background, and the player switches quality automatically to match the viewer's connection. Native HLS on Safari/iOS, bundled hls.js elsewhere, MP4 fallback everywhere.
-* Fast, lightweight player: a poster-and-play-button "facade" loads no video element and no player library until the visitor presses play, which keeps pages fast and Core Web Vitals healthy.
+* Fast, lightweight player: a poster-and-play-button "facade" loads no video element or media until the visitor is near it; on browsers that need it, the small HLS engine warms in the background so Play can start promptly.
 * "VidCellar Video" block and `[vidcellar_player id="…"]` shortcode to embed a single video anywhere.
 * Content protection (VidCellar → Content Protection):
   * AES-128 encrypted HLS: every segment is encrypted on disk and in transit; each rendition has its own key, issued only against a valid signed link.
@@ -119,15 +119,13 @@ An [optional Pro](https://canvasly.pro/vidcellar) add-on is a separate premium p
 5. Watch page and JS unbranded player video player.
 6. CidCellar Captions & Chapters
 7. Player appearance
+8. VidCellar Pro Feature: Video Editor with Cut, Trim, and Color Adjust
 
 == Third-party libraries ==
 
-VidCellar Lite bundles [hls.js](https://github.com/video-dev/hls.js) 1.7.3 (`assets/vendor/hls/hls.light.min.js`), licensed under the Apache License 2.0 (`assets/vendor/hls/LICENSE.txt`). The human-readable source is available at https://github.com/video-dev/hls.js/tree/v1.7.3. It is loaded only when a visitor presses play on a browser without native HLS support.
+VidCellar Lite bundles [hls.js](https://github.com/video-dev/hls.js) 1.7.3 (`assets/vendor/hls/hls.light.min.js`), licensed under the Apache License 2.0 (`assets/vendor/hls/LICENSE.txt`). The human-readable source is available at https://github.com/video-dev/hls.js/tree/v1.7.3. On browsers without native HLS support it warms in the background once a player is near view, but media playlists and segments are only requested after the visitor presses Play.
 
 == Upgrade Notice ==
-
-= 2.3.1 =
-* New: a "More from Sidcraft" card on the dashboard with links to the author's other free plugins on WordPress.org and to Canvasly Web Studio. It is plain text and links; nothing is fetched or sent.
 
 = 2.3.0 =
 Login and membership gating moved to VidCellar Pro. Update VidCellar Pro to 2.6 at the same time. Without Pro, videos that were members-only become free to watch.
@@ -172,6 +170,36 @@ Removes the duplicate VidCellar admin submenu so Videos is the first item.
 WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScript, and reviews table schema compatibility.
 
 == Changelog ==
+
+= 2.3.7 =
+* New: a "More from Sidcraft" card on the dashboard with links to the author's other free plugins on WordPress.org and to Canvasly Web Studio. It is plain text and links; nothing is fetched or sent.
+
+= 2.3.6 =
+* Fixed Chrome and Edge playback: recent Chromium reports built-in HLS support, so the player handed the stream to Chrome's own HLS player, which stalled at 0:00. Native HLS is now used only on Safari/iOS; Chrome, Edge and Firefox use the bundled hls.js engine.
+* Fixed Firefox (and slow-connection) playback broken in 2.3.5: the 10-second whole-segment download limit failed segments on slower hosts. hls.js default timeouts and retries are restored.
+* The clean /vcstream/ retry route is now only tried before the first segment has loaded, never mid-playback.
+* The Safari startup watchdog no longer switches to MP4 while the video is simply paused.
+* Removed the non-standard "Content-Encoding: identity" header from media responses.
+* Rebuilt vidcellar-player.min.js (2.3.5 shipped a stale minified player, so its player changes never loaded).
+
+= 2.3.5 =
+* Fixed protected HLS startup on Chrome and Edge when a host/proxy stalls a media segment sent through the root-query endpoint. The player now retries the identical signed stream through a clean media URL (without exposing MP4), and the server flushes each segment promptly so the first frame can arrive before the look-ahead buffer fills.
+
+= 2.3.4 =
+* Fixed Chrome and Edge playback: if Chromium rejects the adaptive HLS start, VidCellar now switches immediately to the compatible MP4 source at the same position instead of stopping at 0:00 with a playback error.
+
+= 2.3.3 =
+* Starts nearby HLS player engines in the background, begins adaptive playback at the lightest rendition, and replaces the facade immediately on Play so buffering never blocks the player UI.
+
+= 2.3.2 =
+* Fixed: protected MP4 playback stalled ("keeps buffering", then an error) after the signed-link lifetime (10 minutes by default). The browser re-requests byte ranges from the URL it was given and could not pick up refreshed tokens, so every seek or resumed download after that point got a 403. The MP4 link now lasts the length of the video (1.5x duration + 10 min, max 6 h; still capped by a rental window), and if a request is refused anyway the player renews the session and resumes at the same position.
+* Fixed: Safari/iOS native HLS links for videos with an unknown duration expired after 10 minutes; they now assume a 3-hour video.
+
+= 2.3.1 =
+* Performance: the library page no longer runs one category query (plus an option write) per video card; the category list is read once per request and refreshed when videos or categories change.
+* Performance: video lookups for the library, Watch page and player no longer load every review; `vidcellar_get_video( $id, false )` skips them (the default still includes them).
+* Performance: a page with only the video library ([vidcellar_browse]) no longer loads the video player's stylesheet and script (about 115 KB).
+* Fewer database queries on every VidCellar page; output is unchanged.
 
 = 2.3.0 =
 * Lite is now a free library and player only: every video is free to watch. Login, role and membership gating (who-can-watch rules on videos and categories, the site default, the paywall card settings and the membership-plugin integrations) moved to VidCellar Pro 2.6, next to pay-per-view.

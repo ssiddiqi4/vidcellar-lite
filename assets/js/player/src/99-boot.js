@@ -1,13 +1,13 @@
 /**
  * VidCellar Player — boot: facades, lazy activation and public API.
  *
- * Before interaction a player costs one poster image: no <video>, no media
- * requests, no hls.js (see docs/ARCHITECTURE.md, Part 2).
+ * Before interaction a player costs one poster image: no <video> and no
+ * media request. hls.js is warmed only once a player is nearby (see
+ * docs/ARCHITECTURE.md, Part 2).
  *
- *   1. IntersectionObserver ~300px ahead: load the poster, prefetch hls.js
- *      at idle priority where it will be needed, open a default-open
- *      transcript (fetches only the .vtt).
- *   2. Hover / focus / touch = intent: execute hls.js.
+ *   1. IntersectionObserver ~300px ahead: load the poster and warm hls.js
+ *      where it will be needed; a default-open transcript fetches only VTT.
+ *   2. Hover / focus / touch = intent: ensure the warm-up has started.
  *   3. Click: build the Player, attach the best source, play.
  *
  * Public API:
@@ -48,7 +48,13 @@
     shell._vcpWarm = true;
     const root = shell._vcpRoot;
     loadPoster(root);
-    if (VCP.source.needsHlsJs(shell._vcpConf)) VCP.util.onIdle(VCP.source.prefetchHlsJs);
+    if (VCP.source.needsHlsJs(shell._vcpConf)) {
+      // Execute hls.js while a nearby player is idle, rather than merely
+      // prefetching it at the browser's discretion. This keeps the click
+      // gesture for playback itself; it never creates a media element or
+      // requests a playlist/segment until the viewer presses Play.
+      VCP.source.loadHlsJs().catch(() => {});
+    }
     const tr = shell._vcpTranscript;
     if (tr && shell._vcpConf.transcriptOpen) tr.open();
   }
@@ -81,7 +87,12 @@
       facade.remove();
       root.classList.remove('vc-player--facade');
     };
-    ['playing', 'loadeddata', 'error'].forEach((type) => p.video.addEventListener(type, removeFacade, { once: true }));
+    // The click should immediately reveal the real player. Source selection
+    // and buffering continue behind its poster instead of trapping the viewer
+    // on the facade's loading spinner.
+    root.classList.add('vcp-starting');
+    removeFacade();
+    ['playing', 'error'].forEach((type) => p.video.addEventListener(type, () => root.classList.remove('vcp-starting'), { once: true }));
 
     // Source first: its error listener must run before the UI's.
     const ready = VCP.source.attach(p);
@@ -126,7 +137,6 @@
 
     const intent = () => {
       warm(shell);
-      if (VCP.source.needsHlsJs(shell._vcpConf)) VCP.source.loadHlsJs().catch(() => {});
     };
     ['pointerenter', 'focusin', 'touchstart'].forEach((type) => root.addEventListener(type, intent, { once: true, passive: true }));
 

@@ -168,9 +168,11 @@
 .vcp.vcp-playing .vcp-big-play,
 .vcp.vcp-ad-playing .vcp-big-play,
 .vcp.vcp-docked .vcp-big-play,
+.vcp.vcp-starting .vcp-big-play,
 .vcp.vcp-waiting .vcp-big-play { opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(.9); }
 
-/* Buffering spinner (only after 0.5 s of real waiting) */
+/* Network buffering stays behind the poster/video. The progress bar remains
+   available, but it never covers the picture or turns Play into a spinner. */
 .vcp .vcp-spinner {
   position: absolute;
   left: 50%;
@@ -182,11 +184,12 @@
   border: 4px solid rgba(255, 255, 255, .25);
   border-top-color: var(--vcp-primary);
   border-radius: 50%;
+  display: none;
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s;
 }
-.vcp.vcp-waiting .vcp-spinner { opacity: 1; animation: vcp-spin .8s linear infinite; }
+.vcp.vcp-waiting .vcp-spinner { display: none; opacity: 0; animation: none; }
 @keyframes vcp-spin { to { transform: rotate(360deg); } }
 
 .vcp .vcp-error {

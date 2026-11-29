@@ -92,7 +92,7 @@ class VidCellar_Transcoder
      */
     private static function launch(int $videoId, int $attempt): string
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (!$video || empty($video['video_filename'])) return 'done';
 
         $source = trailingslashit(vidcellar_storage_dir()) . basename((string) $video['video_filename']);
@@ -216,7 +216,7 @@ class VidCellar_Transcoder
     /** @return bool True when the job reached a final state. */
     private static function step(int $videoId): bool
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         $jobDir = self::job_dir($videoId);
         $metaFile = trailingslashit($jobDir) . 'job.json';
         if (!$video || !is_file($metaFile)) {
@@ -284,7 +284,7 @@ class VidCellar_Transcoder
      */
     private static function finished(int $videoId): void
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if ($video) {
             do_action('vidcellar_video_optimize_finished', $videoId, (string) $video['streaming_status']);
         }
@@ -333,7 +333,7 @@ class VidCellar_Transcoder
     /** Poll a running MP4 job from the admin screen (WP-Cron may be idle). */
     public static function nudge(int $videoId): void
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if ($video && 'processing' === ($video['streaming_status'] ?? '')) {
             self::tick($videoId);
         }

@@ -117,7 +117,7 @@
    * Resolves once player.conf.hls / .mp4 hold signed URLs.
    */
   function open(player) {
-    player._vcpNative = !!VCP.source.supportsNativeHls();
+    player._vcpNative = !!VCP.source.useNativeHls();
     return request(player, false).then((json) => {
       player.secure = json;
       player.conf.hls = json.hls || '';

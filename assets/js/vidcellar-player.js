@@ -453,7 +453,7 @@
    * Resolves once player.conf.hls / .mp4 hold signed URLs.
    */
   function open(player) {
-    player._vcpNative = !!VCP.source.supportsNativeHls();
+    player._vcpNative = !!VCP.source.useNativeHls();
     return request(player, false).then((json) => {
       player.secure = json;
       player.conf.hls = json.hls || '';
@@ -533,8 +533,24 @@
     return MSE.isTypeSupported('video/mp4; codecs="avc1.4d401f,mp4a.40.2"');
   }
 
+  // Apple WebKit (Safari, every iOS browser) gets the OS HLS player: AirPlay,
+  // iOS fullscreen and power-efficient decoding. Everyone else with MSE gets
+  // hls.js. Recent Chrome/Edge also answer canPlayType(HLS) with "maybe",
+  // but their built-in HLS player cannot start these signed fMP4 streams
+  // (it stalls at 0:00), so canPlayType alone must not pick native there.
+  function isAppleWebKit() {
+    const nav = w.navigator || {};
+    return (/Apple/i.test(nav.vendor || '') && !/CriOS|FxiOS|EdgiOS/i.test(nav.userAgent || '')) || /iP(hone|ad|od)/.test(nav.userAgent || '');
+  }
+
+  function useNativeHls() {
+    if (!supportsNativeHls()) return false;
+    if (isAppleWebKit()) return true;
+    return !(supportsMse() && VCP.config.hlsLib);
+  }
+
   function needsHlsJs(conf) {
-    return !!(conf && conf.hls) && !supportsNativeHls() && supportsMse() && !!VCP.config.hlsLib;
+    return !!(conf && conf.hls) && !useNativeHls() && supportsMse() && !!VCP.config.hlsLib;
   }
 
   function prefetchHlsJs() {
@@ -589,23 +605,86 @@
     const video = player.video;
     const hlsUrl = player.conf.hls || '';
     const mp4Url = player.conf.mp4 || '';
+    // A protected local HLS session supplies a second, clean-path master
+    // URL. It carries the same short-lived token and is only tried after the
+    // configured route fails, which helps hosts/proxies that mishandle media
+    // bytes served from the site-root query URL.
+    const alternateHlsUrl = () => (player.secure && player.secure.hlsFallback) || '';
 
     const useMp4 = (resumeAt) => {
+      // A play() rejection can arrive before hls.js reports a fatal MSE or
+      // codec error on Chromium. Make the progressive fallback available to
+      // the player UI for that case, and detach the MSE pipeline before
+      // assigning the normal <video> source.
+      if (player.hls) {
+        try { player.hls.destroy(); } catch (e) {}
+        player.hls = null;
+      }
       player.sourceMode = 'mp4';
       player.emit('sourcemode', 'mp4');
       player.emit('qualities', []);
       player.emit('audiotracks', []);
       if (!mp4Url) return Promise.reject(new Error('No playable source.'));
-      video.src = mp4Url;
+      if (player.conf.secure && VCP.secure && !player._vcpMp4Recovery) {
+        // The browser keeps re-requesting byte ranges from this signed URL.
+        // If one is refused (link expired, network changed), renew the
+        // session once a minute at most and resume where playback stopped.
+        let lastMp4Refresh = 0;
+        player._vcpMp4Recovery = (event) => {
+          if (player.sourceMode !== 'mp4' || player._vcpLocked) return;
+          if (!video.error || video.error.code !== 2) return; // MEDIA_ERR_NETWORK only
+          if (Date.now() - lastMp4Refresh < 60000) return;
+          lastMp4Refresh = Date.now();
+          event.stopImmediatePropagation();
+          const t = video.currentTime || 0;
+          const failed = video.currentSrc || video.src;
+          const wasPlaying = !video.paused;
+          VCP.secure.refresh(player).then(() => {
+            const next = player.secure && player.secure.mp4;
+            if (player._vcpLocked || !next || next === failed) return;
+            player.conf.mp4 = next;
+            video.src = next;
+            seekWhenReady(video, t);
+            if (wasPlaying) video.play().catch(() => {});
+          });
+        };
+        video.addEventListener('error', player._vcpMp4Recovery, true);
+      }
+      video.src = player.conf.mp4 || mp4Url;
       seekWhenReady(video, resumeAt);
       return Promise.resolve('mp4');
     };
+    player.fallbackToMp4 = useMp4;
 
     if (!hlsUrl) return useMp4(0);
 
-    if (supportsNativeHls()) {
+    if (useNativeHls()) {
       player.sourceMode = 'native-hls';
       let lastNativeRefresh = 0;
+      let nativeAlternateTried = false;
+      let nativeStartupWatchdog = 0;
+      const clearNativeStartupWatchdog = () => {
+        if (nativeStartupWatchdog) clearTimeout(nativeStartupWatchdog);
+        nativeStartupWatchdog = 0;
+      };
+      const tryNativeAlternate = (resumeAt, wasPlaying) => {
+        const alternate = alternateHlsUrl();
+        if (nativeAlternateTried || !alternate || alternate === video.currentSrc || alternate === video.src) return false;
+        nativeAlternateTried = true;
+        clearNativeStartupWatchdog();
+        video.src = alternate;
+        seekWhenReady(video, resumeAt);
+        if (wasPlaying) video.play().catch(() => {});
+        // Native HLS may leave an unreachable fragment in the loading state
+        // without dispatching error. Do not let that retain the player at
+        // 0:00 forever after the clean-path retry either.
+        nativeStartupWatchdog = setTimeout(() => {
+          if (video.readyState < 2 && !video.paused && player.sourceMode === 'native-hls') {
+            useMp4(video.currentTime || 0).then(() => { if (wasPlaying) video.play().catch(() => {}); }).catch(() => {});
+          }
+        }, 12000);
+        return true;
+      };
       const onNativeError = (event) => {
         if (player.sourceMode !== 'native-hls' || player._vcpLocked) return;
         // Capture listener: at the target, capture listeners run before the
@@ -613,6 +692,7 @@
         event.stopImmediatePropagation();
         const t = video.currentTime || 0;
         const wasPlaying = !video.paused;
+        if (tryNativeAlternate(t, wasPlaying)) return;
         // Protected stream: an expired link is renewed once a minute at most
         // (fresh session = fresh signed master) and resumes where it stopped.
         if (player.conf.secure && VCP.secure && Date.now() - lastNativeRefresh > 60000) {
@@ -628,7 +708,17 @@
         useMp4(t).then(() => { if (wasPlaying) video.play().catch(() => {}); });
       };
       video.addEventListener('error', onNativeError, true);
+      video.addEventListener('loadeddata', clearNativeStartupWatchdog, { once: true });
       video.src = hlsUrl;
+      nativeStartupWatchdog = setTimeout(() => {
+        if (video.readyState < 2 && !video.paused && player.sourceMode === 'native-hls') {
+          const wasPlaying = !video.paused;
+          if (!tryNativeAlternate(video.currentTime || 0, wasPlaying)) {
+            useMp4(video.currentTime || 0).then(() => { if (wasPlaying) video.play().catch(() => {}); }).catch(() => {});
+          }
+        }
+      }, 12000);
+      player.on('destroy', clearNativeStartupWatchdog);
       player.emit('sourcemode', 'native-hls');
       // The OS picks renditions; there is nothing to choose manually.
       player.emit('qualities', []);
@@ -643,10 +733,18 @@
 
       const hls = new Hls({
         capLevelToPlayerSize: true, // Auto never fetches 1080p into a 400px player
-        startLevel: -1,
+        // Start with the smallest rendition so the first frame is available
+        // promptly even before hls.js has measured the viewer's bandwidth.
+        // Automatic ABR still takes over immediately afterwards and fills the
+        // look-ahead buffer in the background.
+        startLevel: 0,
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
         backBufferLength: 30,
+        // Loading timeouts/retries stay at hls.js defaults. In hls.js 1.6+
+        // fragLoadingTimeOut caps the WHOLE segment download, so a short
+        // value made every segment on a slow connection or busy PHP host
+        // fail (Firefox included) and dropped playback.
         enableWorker: true,
         renderTextTracksNatively: false,
         // Protected streams: every playlist, key and segment request carries
@@ -664,8 +762,32 @@
       let networkRetries = 0;
       let mediaRecoveries = 0;
       let lastTokenRefresh = 0;
+      let alternateHlsTried = false;
+      let activeHlsUrl = hlsUrl;
+      let watchdog = 0;
+      let fragLoaded = false;
+
+      // Only while nothing has played yet: once one segment arrived the
+      // primary route works, and switching routes mid-playback can land on
+      // /vcstream/ URLs the web server does not route to WordPress.
+      const tryAlternateHls = () => {
+        const alternate = alternateHlsUrl();
+        if (fragLoaded || alternateHlsTried || !alternate || alternate === activeHlsUrl) return false;
+        alternateHlsTried = true;
+        activeHlsUrl = alternate;
+        networkRetries = 0;
+        clearTimeout(watchdog);
+        hls.stopLoad();
+        hls.loadSource(alternate);
+        hls.startLoad();
+        watchdog = setTimeout(() => {
+          if (!fragLoaded) giveUp();
+        }, 15000);
+        return true;
+      };
 
       const giveUp = () => {
+        clearTimeout(watchdog);
         const t = video.currentTime || 0;
         const wasPlaying = !video.paused;
         hls.destroy();
@@ -682,7 +804,7 @@
         settle(fallback);
       };
 
-      const watchdog = setTimeout(() => { if (!settled) giveUp(); }, 15000);
+      watchdog = setTimeout(() => { if (!settled) giveUp(); }, 12000);
 
       const publishLevels = () => {
         const levels = (hls.levels || []).map((level, index) => ({
@@ -725,15 +847,10 @@
         player.emit('qualitychange', { auto, index: auto ? -1 : data.level, label: auto ? VCP.t('Auto') + (label ? ' (' + label + ')' : '') : label, current: label });
       });
 
-      hls.on(Hls.Events.FRAG_LOADED, () => { networkRetries = 0; });
+      hls.on(Hls.Events.FRAG_LOADED, () => { networkRetries = 0; fragLoaded = true; });
 
       hls.on(Hls.Events.ERROR, (event, data) => {
         if (!data.fatal) return;
-        if (!settled || data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR) {
-          clearTimeout(watchdog);
-          giveUp();
-          return;
-        }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           const code = data.response && data.response.code;
           // Segment tokens expire; reloading the master mints fresh ones.
@@ -747,14 +864,18 @@
             if (player.secure && VCP.secure) {
               // New session (re-checks access; may show the paywall).
               VCP.secure.refresh(player).then(() => {
-                if (!player._vcpLocked) reload(VCP.secure.rewrite(player, player.conf.hls || hlsUrl));
+                if (!player._vcpLocked) reload(VCP.secure.rewrite(player, activeHlsUrl || player.conf.hls || hlsUrl));
               });
             } else {
               reload(hlsUrl);
             }
             return;
           }
-          if (networkRetries < 3) {
+          // Prefer the equivalent clean URL after the HLS loader's own brief
+          // retry. Repeating the same stalled root-query request only keeps
+          // Chromium at 0:00 longer.
+          if (tryAlternateHls()) return;
+          if (networkRetries < 2) {
             networkRetries++;
             setTimeout(() => hls.startLoad(), 1000 * networkRetries);
             return;
@@ -768,7 +889,7 @@
         giveUp();
       });
 
-      hls.loadSource(hlsUrl);
+      hls.loadSource(activeHlsUrl);
       hls.attachMedia(video);
     })).catch(() => (player._vcpLocked ? Promise.reject(new Error('locked')) : useMp4(0)));
   }
@@ -787,7 +908,7 @@
     player.emit('qualitychange', { auto: index < 0, index, label: index < 0 ? VCP.t('Auto') : (level ? levelLabel(level) : '') });
   }
 
-  VCP.source = { attach, setQuality, needsHlsJs, prefetchHlsJs, loadHlsJs, supportsNativeHls };
+  VCP.source = { attach, setQuality, needsHlsJs, prefetchHlsJs, loadHlsJs, supportsNativeHls, useNativeHls };
 })(window, document);
 
 /* ---- 30-player.js ---- */
@@ -1340,6 +1461,25 @@
         if (this.video.ended) this.video.currentTime = 0;
         await this.video.play();
       } catch (err) {
+        // Chromium can reject the initial MSE/HLS play before hls.js has
+        // surfaced a fatal codec or media error. Do not leave the viewer at
+        // 0:00 with an opaque error: tear down HLS and immediately retry the
+        // same position with the universally supported progressive MP4.
+        const canUseMp4Fallback = this.sourceMode === 'hls.js'
+          && typeof this.fallbackToMp4 === 'function'
+          && !this._vcpMp4FallbackAttempted
+          && err && err.name !== 'NotAllowedError' && err.name !== 'AbortError';
+        if (canUseMp4Fallback) {
+          this._vcpMp4FallbackAttempted = true;
+          const resumeAt = this.video.currentTime || 0;
+          this.fallbackToMp4(resumeAt)
+            .then(() => this.play())
+            .catch(() => {
+              this.errorBox.textContent = t('Unable to start playback. Please refresh the page and try again.');
+              this.errorBox.hidden = false;
+            });
+          return;
+        }
         // Autoplay refused (user-activation window expired): show Play.
         this.root.classList.add('vcp-paused');
         this.showControls();
@@ -3284,13 +3424,13 @@
 /**
  * VidCellar Player — boot: facades, lazy activation and public API.
  *
- * Before interaction a player costs one poster image: no <video>, no media
- * requests, no hls.js (see docs/ARCHITECTURE.md, Part 2).
+ * Before interaction a player costs one poster image: no <video> and no
+ * media request. hls.js is warmed only once a player is nearby (see
+ * docs/ARCHITECTURE.md, Part 2).
  *
- *   1. IntersectionObserver ~300px ahead: load the poster, prefetch hls.js
- *      at idle priority where it will be needed, open a default-open
- *      transcript (fetches only the .vtt).
- *   2. Hover / focus / touch = intent: execute hls.js.
+ *   1. IntersectionObserver ~300px ahead: load the poster and warm hls.js
+ *      where it will be needed; a default-open transcript fetches only VTT.
+ *   2. Hover / focus / touch = intent: ensure the warm-up has started.
  *   3. Click: build the Player, attach the best source, play.
  *
  * Public API:
@@ -3331,7 +3471,13 @@
     shell._vcpWarm = true;
     const root = shell._vcpRoot;
     loadPoster(root);
-    if (VCP.source.needsHlsJs(shell._vcpConf)) VCP.util.onIdle(VCP.source.prefetchHlsJs);
+    if (VCP.source.needsHlsJs(shell._vcpConf)) {
+      // Execute hls.js while a nearby player is idle, rather than merely
+      // prefetching it at the browser's discretion. This keeps the click
+      // gesture for playback itself; it never creates a media element or
+      // requests a playlist/segment until the viewer presses Play.
+      VCP.source.loadHlsJs().catch(() => {});
+    }
     const tr = shell._vcpTranscript;
     if (tr && shell._vcpConf.transcriptOpen) tr.open();
   }
@@ -3364,7 +3510,12 @@
       facade.remove();
       root.classList.remove('vc-player--facade');
     };
-    ['playing', 'loadeddata', 'error'].forEach((type) => p.video.addEventListener(type, removeFacade, { once: true }));
+    // The click should immediately reveal the real player. Source selection
+    // and buffering continue behind its poster instead of trapping the viewer
+    // on the facade's loading spinner.
+    root.classList.add('vcp-starting');
+    removeFacade();
+    ['playing', 'error'].forEach((type) => p.video.addEventListener(type, () => root.classList.remove('vcp-starting'), { once: true }));
 
     // Source first: its error listener must run before the UI's.
     const ready = VCP.source.attach(p);
@@ -3409,7 +3560,6 @@
 
     const intent = () => {
       warm(shell);
-      if (VCP.source.needsHlsJs(shell._vcpConf)) VCP.source.loadHlsJs().catch(() => {});
     };
     ['pointerenter', 'focusin', 'touchstart'].forEach((type) => root.addEventListener(type, intent, { once: true, passive: true }));
 

@@ -30,7 +30,7 @@ class VidCellar_REST {
     public static function handle_rate_video( WP_REST_Request $request ) {
         $video_id = absint( $request->get_param( 'video_id' ) );
         $rating = absint( $request->get_param( 'rating' ) );
-        if ( $video_id < 1 || $rating < 1 || $rating > 5 || ! vidcellar_get_video( $video_id ) ) {
+        if ( $video_id < 1 || $rating < 1 || $rating > 5 || ! vidcellar_get_video( $video_id , false) ) {
             return new WP_Error( 'vc_rating_invalid', 'Invalid video or rating.', [ 'status' => 400 ] );
         }
         $guest_token = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $request->get_param( 'guest_token' ) );

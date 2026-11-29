@@ -92,7 +92,7 @@ class VidCellar_HLS_Crypto
 
     public static function forget_keys(int $videoId): void
     {
-        if (vidcellar_get_video($videoId)) {
+        if (vidcellar_get_video($videoId, false)) {
             vidcellar_update_video($videoId, ['hls_key' => '', 'hls_encrypted' => 0]);
         }
         VidCellar_FFmpeg::unschedule(self::TICK_HOOK, [$videoId]);
@@ -110,7 +110,7 @@ class VidCellar_HLS_Crypto
      */
     public static function schedule(int $videoId)
     {
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video || 'ready' !== ($video['abr_status'] ?? '') || 'local' !== ($video['abr_provider'] ?? 'local')) {
             return new WP_Error('vc_enc_state', 'Only ready, locally built HLS ladders can be encrypted.');
         }
@@ -149,7 +149,7 @@ class VidCellar_HLS_Crypto
             }
         }
         try {
-            $video = vidcellar_get_video($videoId);
+            $video = vidcellar_get_video($videoId, false);
             if (! $video || 'ready' !== ($video['abr_status'] ?? '') || ! self::in_progress($videoId)) {
                 return;
             }
@@ -253,7 +253,7 @@ class VidCellar_HLS_Crypto
     public static function step(int $videoId, float $budget = 15.0)
     {
         $deadline = microtime(true) + $budget;
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video) {
             return new WP_Error('vc_enc_missing', 'Video not found.');
         }

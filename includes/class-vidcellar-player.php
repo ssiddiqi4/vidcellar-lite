@@ -54,7 +54,7 @@ class VidCellar_Player
             is_array($atts) ? $atts : [],
             'vidcellar_player'
         );
-        $video = vidcellar_get_video(absint($atts['id']));
+        $video = vidcellar_get_video(absint($atts['id']), false);
         if (! $video) {
             return current_user_can('edit_posts') ? '<p class="vc-player-missing">VidCellar: video not found.</p>' : '';
         }

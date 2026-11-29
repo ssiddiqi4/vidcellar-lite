@@ -275,7 +275,7 @@ class VidCellar_Security_Admin
                         <?php endif; ?>
                         <?php foreach ($rows as $row) :
                             $u = (int) $row['user_id'] ? get_userdata((int) $row['user_id']) : null;
-                            $v = vidcellar_get_video((int) $row['video_id']);
+                            $v = vidcellar_get_video((int) $row['video_id'], false);
                             ?>
                             <tr>
                                 <td><code><?php echo esc_html($row['code']); ?></code></td>

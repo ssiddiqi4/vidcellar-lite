@@ -130,7 +130,7 @@ class VidCellar_Audio_Stream
             || ! hash_equals(self::token($videoId, $lang, $expires), $token)) {
             self::fail(403, 'Expired or invalid audio link');
         }
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (! $video) {
             self::fail(404, 'Video not found');
         }
@@ -152,7 +152,7 @@ class VidCellar_Audio_Stream
     private static function serve_refresh(int $videoId, string $lang): void
     {
         nocache_headers();
-        $video = $videoId ? vidcellar_get_video($videoId) : null;
+        $video = $videoId ? vidcellar_get_video($videoId, false) : null;
         if (! $video || ! preg_match('/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/', $lang) || ! self::find_track($video, $lang)) {
             wp_send_json(['error' => 'not_found'], 404);
         }

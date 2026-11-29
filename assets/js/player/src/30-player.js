@@ -547,6 +547,25 @@
         if (this.video.ended) this.video.currentTime = 0;
         await this.video.play();
       } catch (err) {
+        // Chromium can reject the initial MSE/HLS play before hls.js has
+        // surfaced a fatal codec or media error. Do not leave the viewer at
+        // 0:00 with an opaque error: tear down HLS and immediately retry the
+        // same position with the universally supported progressive MP4.
+        const canUseMp4Fallback = this.sourceMode === 'hls.js'
+          && typeof this.fallbackToMp4 === 'function'
+          && !this._vcpMp4FallbackAttempted
+          && err && err.name !== 'NotAllowedError' && err.name !== 'AbortError';
+        if (canUseMp4Fallback) {
+          this._vcpMp4FallbackAttempted = true;
+          const resumeAt = this.video.currentTime || 0;
+          this.fallbackToMp4(resumeAt)
+            .then(() => this.play())
+            .catch(() => {
+              this.errorBox.textContent = t('Unable to start playback. Please refresh the page and try again.');
+              this.errorBox.hidden = false;
+            });
+          return;
+        }
         // Autoplay refused (user-activation window expired): show Play.
         this.root.classList.add('vcp-paused');
         this.showControls();

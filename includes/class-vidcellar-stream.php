@@ -61,7 +61,7 @@ class VidCellar_Stream
             return;
         }
 
-        $video = vidcellar_get_video($videoId);
+        $video = vidcellar_get_video($videoId, false);
         if (!$video || empty($video['video_filename'])) {
             status_header(404);
             exit('Video not found');
@@ -145,7 +145,6 @@ class VidCellar_Stream
         header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $lastModified) . ' GMT');
         header('ETag: ' . $etag);
         header('X-Accel-Buffering: no');
-        header('Content-Encoding: identity');
 
         $start = 0;
         $end = $size - 1;
@@ -212,25 +211,27 @@ class VidCellar_Stream
             exit('Unable to seek video file');
         }
 
-        // Let PHP's native stream copier move the requested range rather than
-        // looping through fread()/echo()/flush() in userland. This materially
-        // reduces per-block overhead for large video ranges and improves
-        // sustained throughput on PHP-FPM/shared hosting.
-        @stream_set_read_buffer($fh, 1024 * 1024);
-        $output = fopen('php://output', 'wb');
-        if (!$output) {
-            fclose($fh);
-            status_header(500);
-            exit('Unable to open video output stream');
+        // Send bounded chunks and flush after each one. Some PHP-FPM/proxy
+        // combinations buffer stream_copy_to_stream() until the whole HLS
+        // fragment is read; that makes the first frame wait for a full
+        // segment and can cause Chromium's media request to time out. A
+        // modest chunk keeps startup responsive without accumulating the
+        // fragment in PHP memory.
+        $remaining = $length;
+        $chunkSize = 512 * 1024;
+        while ($remaining > 0 && ! feof($fh)) {
+            $chunk = fread($fh, min($chunkSize, $remaining));
+            if (false === $chunk || '' === $chunk) {
+                break;
+            }
+            echo $chunk; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- raw authenticated media bytes.
+            $remaining -= strlen($chunk);
+            flush();
+            if (connection_aborted()) {
+                break;
+            }
         }
-
-        $copied = @stream_copy_to_stream($fh, $output, $length);
-        fclose($output);
         fclose($fh);
-
-        if ($copied === false) {
-            return;
-        }
     }
 }
 
