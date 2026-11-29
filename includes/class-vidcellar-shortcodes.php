@@ -159,6 +159,7 @@ public static function render_browse($showCategoryTabs = false): string
         if ( ! $video_id ) { return self::render_browse( true ); }
         $video = vidcellar_get_video( $video_id , false);
         if ( ! $video ) { return self::render_browse( true ); }
+        if ( ! vidcellar_is_released( $video ) && ! current_user_can( 'manage_options' ) ) { return VidCellar_Viewer::premiere_html( $video ); }
         $guest_token = wp_generate_password( 48, false, false );
         $current_rating = vidcellar_get_current_rating( $video_id, is_user_logged_in() ? get_current_user_id() : 0, is_user_logged_in() ? '' : $guest_token );
         $trailer_url = vidcellar_trailer_url( $video );
@@ -191,6 +192,7 @@ public static function render_browse($showCategoryTabs = false): string
                     <div class="vc-video-views" aria-label="Video views"><span class="vc-video-views-icon" aria-hidden="true">👁</span><span><?php echo  esc_html( number_format( (int) $video['views'] ) ) ?> Views</span></div>
                 </div>
             </section>
+            <?php do_action( 'vidcellar_video_page_after', $video ); ?>
         </div>
         <?php return (string) ob_get_clean();
     }

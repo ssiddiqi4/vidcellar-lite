@@ -37,6 +37,7 @@ class VidCellar_Activator {
 
     public static function deactivate(): void {
         wp_clear_scheduled_hook( 'vidcellar_sessions_cleanup' );
+        wp_clear_scheduled_hook( 'vidcellar_notify_tick' );
         flush_rewrite_rules();
     }
 
@@ -193,6 +194,12 @@ class VidCellar_Activator {
             // VidCellar Pro since Lite 2.3, which adds its own column.)
             'hls_key' => "VARCHAR(64) NOT NULL DEFAULT ''",
             'hls_encrypted' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+            // 2.4.0 viewer features: scheduled release (UTC), series / season / episode, new-video email sent.
+            'release_at' => "DATETIME NULL DEFAULT NULL",
+            'series_id' => "BIGINT UNSIGNED NOT NULL DEFAULT 0",
+            'season_no' => "SMALLINT UNSIGNED NOT NULL DEFAULT 0",
+            'episode_no' => "SMALLINT UNSIGNED NOT NULL DEFAULT 0",
+            'notified_at' => "DATETIME NULL DEFAULT NULL",
         ];
         foreach ( $video_columns as $column => $definition ) {
             self::ensure_column( $videos, $column, $definition );
@@ -214,6 +221,14 @@ class VidCellar_Activator {
 
         self::ensure_index( $videos, 'creator_id', 'KEY `creator_id` (`creator_id`)' );
         self::ensure_index( $videos, 'category', 'KEY `category` (`category`)' );
+        self::ensure_index( $videos, 'series', 'KEY `series` (`series_id`,`season_no`,`episode_no`)' );
+        self::ensure_index( $videos, 'release_at', 'KEY `release_at` (`release_at`)' );
+        // 2.4.0: videos that already exist are never announced by the new-video emails.
+        if ( ! get_option( 'vidcellar_notify_seeded' ) ) {
+            $wpdb_seed = $GLOBALS['wpdb'];
+            $wpdb_seed->query( $wpdb_seed->prepare( 'UPDATE %i SET notified_at = UTC_TIMESTAMP() WHERE notified_at IS NULL', $videos ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off migration of the plugin's own table.
+            update_option( 'vidcellar_notify_seeded', '1', false );
+        }
         self::ensure_index( $reviews, 'video_id', 'KEY `video_id` (`video_id`)' );
         self::ensure_index( $reviews, 'reviewer_key', 'KEY `reviewer_key` (`video_id`,`reviewer_key`)' );
         self::backfill_reviewer_keys( $reviews );

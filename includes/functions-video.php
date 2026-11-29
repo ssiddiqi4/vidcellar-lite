@@ -385,141 +385,87 @@ function vidcellar_hls_url(array $video): string
 // $wpdb. Returned rows are plain associative arrays either way.
 // ---------------------------------------------------------------------
 
-function vidcellar_list_videos(string $keyword, string $category, int $page, int $perPage = 24): array
+/**
+ * Is this video released yet? Videos with no release date are always out.
+ *
+ * @param array<string,mixed> $video Video row.
+ */
+function vidcellar_is_released(array $video): bool
+{
+    $at = (string) ($video['release_at'] ?? '');
+    if ('' === $at || 0 === strpos($at, '0000')) {
+        return true;
+    }
+    $ts = strtotime($at . ' UTC');
+    return false === $ts || $ts <= time();
+}
+
+/** Can this viewer see videos that are not released yet (administrators looking at wp-admin lists)? */
+function vidcellar_sees_unreleased(): bool
+{
+    return is_admin() && current_user_can('manage_options');
+}
+
+/**
+ * One query behind every public listing: search, category, release date, sort and paging.
+ *
+ * @param array{keyword?:string,category?:string,series_id?:int,order?:string,exclude?:int[]} $args
+ * @return array{videos:array<int,array<string,mixed>>,total:int,pages:int}
+ */
+function vidcellar_query_videos(array $args, int $page, int $perPage): array
 {
     global $wpdb;
     $table = vidcellar_videos_table();
-
     $perPage = max(1, $perPage);
     $offset = max(0, ($page - 1) * $perPage);
-    $keywordLike = '%' . $wpdb->esc_like($keyword) . '%';
-    $category = vidcellar_normalize_video_category($category);
-
-    if ($keyword !== '' && $category !== '') {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare(
-                'SELECT COUNT(*) FROM %i WHERE title LIKE %s AND category = %s',
-                $table,
-                $keywordLike,
-                $category
-            )
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i WHERE title LIKE %s AND category = %s ORDER BY created_at DESC LIMIT %d OFFSET %d',
-                $table,
-                $keywordLike,
-                $category,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
-    } elseif ($keyword !== '') {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare(
-                'SELECT COUNT(*) FROM %i WHERE title LIKE %s',
-                $table,
-                $keywordLike
-            )
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i WHERE title LIKE %s ORDER BY created_at DESC LIMIT %d OFFSET %d',
-                $table,
-                $keywordLike,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
-    } elseif ($category !== '') {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare(
-                'SELECT COUNT(*) FROM %i WHERE category = %s',
-                $table,
-                $category
-            )
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i WHERE category = %s ORDER BY created_at DESC LIMIT %d OFFSET %d',
-                $table,
-                $category,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
-    } else {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare('SELECT COUNT(*) FROM %i', $table)
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i ORDER BY created_at DESC LIMIT %d OFFSET %d',
-                $table,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
+    $where = ['1=1'];
+    $values = [$table];
+    $keyword = (string) ($args['keyword'] ?? '');
+    if ('' !== $keyword) {
+        $where[] = 'title LIKE %s';
+        $values[] = '%' . $wpdb->esc_like($keyword) . '%';
     }
+    $category = vidcellar_normalize_video_category((string) ($args['category'] ?? ''));
+    if ('' !== $category) {
+        $where[] = 'category = %s';
+        $values[] = $category;
+    }
+    if (!empty($args['series_id'])) {
+        $where[] = 'series_id = %d';
+        $values[] = (int) $args['series_id'];
+    }
+    foreach ((array) ($args['exclude'] ?? []) as $id) {
+        $where[] = 'id <> %d';
+        $values[] = (int) $id;
+    }
+    if (!vidcellar_sees_unreleased()) {
+        $where[] = '(release_at IS NULL OR release_at <= UTC_TIMESTAMP())';
+    }
+    $orders = [
+        'views'   => 'views DESC, created_at DESC, id DESC',
+        'series'  => 'season_no ASC, episode_no ASC, id ASC',
+        'recent'  => 'created_at DESC',
+    ];
+    $order = $orders[(string) ($args['order'] ?? 'recent')] ?? $orders['recent'];
+    $clause = implode(' AND ', $where);
+    $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE $clause", $values)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $clause holds only fixed placeholders.
+    $videos = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE $clause ORDER BY $order LIMIT %d OFFSET %d", array_merge($values, [$perPage, $offset])), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $clause and $order come from fixed lists above.
 
     return [
-        'videos' => $videos,
+        'videos' => (array) $videos,
         'total'  => $total,
         'pages'  => max(1, (int) ceil($total / $perPage)),
     ];
 }
 
+function vidcellar_list_videos(string $keyword, string $category, int $page, int $perPage = 24): array
+{
+    return vidcellar_query_videos(['keyword' => $keyword, 'category' => $category], $page, $perPage);
+}
+
 function vidcellar_list_most_watched_videos(string $keyword, int $page, int $perPage = 24): array
 {
-    global $wpdb;
-    $table = vidcellar_videos_table();
-
-    $perPage = max(1, $perPage);
-    $offset = max(0, ($page - 1) * $perPage);
-    $keywordLike = '%' . $wpdb->esc_like($keyword) . '%';
-
-    if ($keyword !== '') {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare(
-                'SELECT COUNT(*) FROM %i WHERE title LIKE %s',
-                $table,
-                $keywordLike
-            )
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i WHERE title LIKE %s ORDER BY views DESC, created_at DESC, id DESC LIMIT %d OFFSET %d',
-                $table,
-                $keywordLike,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
-    } else {
-        $total = (int) $wpdb->get_var(
-            $wpdb->prepare('SELECT COUNT(*) FROM %i', $table)
-        );
-        $videos = $wpdb->get_results(
-            $wpdb->prepare(
-                'SELECT * FROM %i ORDER BY views DESC, created_at DESC, id DESC LIMIT %d OFFSET %d',
-                $table,
-                $perPage,
-                $offset
-            ),
-            ARRAY_A
-        );
-    }
-
-    return [
-        'videos' => $videos,
-        'total'  => $total,
-        'pages'  => max(1, (int) ceil($total / $perPage)),
-    ];
+    return vidcellar_query_videos(['keyword' => $keyword, 'order' => 'views'], $page, $perPage);
 }
 
 /**

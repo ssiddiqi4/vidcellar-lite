@@ -5,7 +5,7 @@ Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.3.8
+Stable tag: 2.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,16 @@ Removes the duplicate VidCellar admin submenu so Videos is the first item.
 WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScript, and reviews table schema compatibility.
 
 == Changelog ==
+
+= 2.4.0 =
+* New: resume playback. Each browser remembers where a video stopped and offers "Start over"; signed-in viewers also get the position on their other devices. The "Continue watching" row is the shortcode [vidcellar_continue].
+* New: watchlist. A "+ Add to watchlist" button on every video page and the shortcode [vidcellar_watchlist] for signed-in viewers.
+* New: series, seasons and episodes. VidCellar → Series creates a series; a video's edit form sets its series, season and episode. The video page shows the series, previous and next episode, and plays the next episode after a short countdown (cancel any time). [vidcellar_series id="1"] lists a whole series.
+* New: scheduled releases. Set a release date and time on a video (your site's time zone). Until then it is hidden from the library and search and refused for streaming; the page says when it premieres. Administrators can still see it.
+* New: related videos under every video: the rest of the series, then the same category, then the most watched.
+* New: new-video emails. Signed-in viewers can tick "Email me when new videos are added" (on the watchlist page); each video is announced once, when it is released, in batches so large lists do not overload the server. Every email has a one-click unsubscribe link. Untick "Email subscribers" on a video to skip it. Videos that already exist when you update are never announced.
+* New columns on the videos table: release_at, series_id, season_no, episode_no, notified_at.
+* Tested with the browser parts exercised on a simulated video, not with a long real recording: please check resume and next episode on one of your own videos.
 
 = 2.3.8 =
 * Fixed: WordPress 6.7 or newer logged "Translation loading for the vidcellar-lite domain was triggered too early" (seen in Query Monitor). Saving the default player settings translated the control labels before WordPress was ready for translations. The defaults now use the control keys only; the translated labels load when the settings screen is drawn.
