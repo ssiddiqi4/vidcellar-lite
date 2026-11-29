@@ -5,7 +5,7 @@ Tags: video player, video streaming, subtitles, hls, chapters
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.4.0
+Stable tag: 2.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,9 @@ Removes the duplicate VidCellar admin submenu so Videos is the first item.
 WordPress.org review fixes: distinctive plugin name/slug, enqueued admin JavaScript, and reviews table schema compatibility.
 
 == Changelog ==
+
+= 2.4.1 =
+* New hooks for add-ons: `vidcellar_session_gate` (refuse a playback session or its renewal with a message the player shows) and `vidcellar_session_issued`. VidCellar Pro 2.17 uses them for stream and device limits.
 
 = 2.4.0 =
 * New: resume playback. Each browser remembers where a video stopped and offers "Start over"; signed-in viewers also get the position on their other devices. The "Continue watching" row is the shortcode [vidcellar_continue].

@@ -796,6 +796,33 @@ class VidCellar_Security
         $native = (bool) $request->get_param('native');
         $refresh = (bool) $request->get_param('refresh');
         $userId = get_current_user_id();
+        /**
+         * Last check before a playback session is issued (or refreshed): device and stream limits, regions, and so on.
+         * Return null to carry on, or an array to refuse: ['reason' => 'streams', 'title' => '…', 'message' => '…',
+         * 'actions' => [['label' => '…', 'url' => '…', 'primary' => true]]]. The player shows it like a paywall.
+         *
+         * @param array|null      $gate    Null.
+         * @param array           $video   Video row.
+         * @param int             $userId  Viewer (0 = guest).
+         * @param bool            $refresh True when the player is renewing its link.
+         * @param WP_REST_Request $request The session request (the session code of a refresh is in the X-VidCellar-Session header).
+         */
+        $gate = apply_filters('vidcellar_session_gate', null, $video, (int) $userId, $refresh, $request);
+        if (is_array($gate)) {
+            $data = [
+                'title'   => (string) ($gate['title'] ?? ''),
+                'message' => (string) ($gate['message'] ?? ''),
+                'reason'  => (string) ($gate['reason'] ?? 'blocked'),
+                'actions' => (array) ($gate['actions'] ?? []),
+                'poster'  => ! empty($video['thumbnail']) ? vidcellar_thumbnail_url((string) $video['thumbnail']) : '',
+            ];
+            return new WP_REST_Response([
+                'ok'      => false,
+                'code'    => 'vc_locked',
+                'reason'  => $data['reason'],
+                'paywall' => $data,
+            ], is_user_logged_in() ? 403 : 401);
+        }
         $ttl = $native ? self::native_ttl($video) : self::ttl($videoId);
         // <video src="…mp4"> keeps re-requesting byte ranges (seeks, resumed
         // downloads) from the URL it was given and cannot pick up a refreshed
@@ -855,6 +882,15 @@ class VidCellar_Security
         if ($response['watermark'] && self::get('wm_disable_pip')) {
             $response['pip'] = false;
         }
+        /**
+         * A playback session was issued: the response holds the session code, link expiry and refresh interval.
+         *
+         * @param array           $response Session payload.
+         * @param array           $video    Video row.
+         * @param int             $userId   Viewer (0 = guest).
+         * @param WP_REST_Request $request  The request (native = whole-film link, no refresh).
+         */
+        do_action('vidcellar_session_issued', $response, $video, (int) $userId, $request);
         /**
          * Filter the playback session returned to the player.
          *
